@@ -9,9 +9,16 @@ the weights).
 Upstream:   https://github.com/google/GNM (source commit 69a73d4e70c0daacdb2af9e71cc8e52260868781)
 Weights:    https://huggingface.co/google/gnm-v4, v4_0/gnm_openxr_head.npz
             SHA-256 92b12b276fa9612c529ff58ff68847691ba31ec3551f498f8f7e32a5dc544229
+            https://huggingface.co/google/gnm-v4, v4_0/gnm_head.npz (format 2, ADR-2630)
+            SHA-256 89bfb586614cf9baf7afbbe552877d6e96ea9d1877117fb8d01ebca0b0a2fc44
+Source data (format 2): gnm/shape/semantic_sampler decoder weights and the head_sparse_68
+            landmark definition from https://github.com/google/GNM at commit
+            aa3c115 (read by the bake tool with --gnm-source; weights only, no code).
 Tool:       tools/anatomy/bake_gnm_head.py (deterministic; same inputs give the same bytes)
 Reference:  tests/data/anatomy/gnm_head_reference.bin holds outputs of GNM's own
             gnm.shape.gnm_numpy.GNM for four parameter sets (written by the same tool).
+            tests/data/anatomy/gnm_head_full_reference.bin holds outputs of GNM's HEAD variant
+            forward pass, landmarks, semantic sampler decoders and OpenXR->PCA converter.
 
 No GNM source code is included in Gamut. No GNM file is redistributed unmodified.
 
@@ -22,9 +29,20 @@ Modifications made by the Gamut project (2026-12-25):
   3. Identity shapes quantised to 8 bits with one scale per component and axis (at most
      0.038 mm error per unit coefficient); expression shapes stored sparse (vertices moving more
      than 2 micrometres) as 16-bit deltas.
-  4. The pose-corrective regressor (all zeros in v4.0) and the vertex groups dropped.
+  4. The pose-corrective regressor (all zeros in v4.0) dropped (format 1 also dropped the vertex
+     groups; see 7).
   5. Joints renamed to Gamut's layout names: neck -> Neck, head -> Head, left_eye -> Eye.L,
      right_eye -> Eye.R.
+
+Modifications for format 2 (2027-01-02, ADR-2630):
+  6. The HEAD variant's 127 identity components not in the OpenXR variant appended after the
+     OpenXR ones (quantised as in 3; components moving under 60 % of the vertices stored sparse).
+  7. Vertex groups restored (bit sets); head_sparse_68 landmarks, mirror indices and a derived
+     least-squares identity mirror operator and FACS mirror table added.
+  8. Derived matrices for expression conversion: GNM's OpenXR->PCA matrix and Gram matrices of
+     the OpenXR and PCA expression bases over GNM's expression mask. The PCA basis itself is
+     not stored.
+  9. The semantic sampler's identity and expression decoder weights stored as float32 layers.
 
 GNM's model card notes that the training scans come mostly from adult North American and
 European cohorts and that the model is textureless geometry only.

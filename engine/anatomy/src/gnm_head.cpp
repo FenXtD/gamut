@@ -55,6 +55,24 @@ struct Shape { // sparse expression
     std::vector<std::int16_t> delta; // 3 per index
 };
 
+// One identity shape: int8 with a scale per axis, on every source vertex (index empty) or on
+// the listed ones (format 2 stores teeth and eye shapes sparse).
+struct IdShape {
+    std::array<float, 3> scale{};
+    std::vector<std::uint32_t> index; // empty: dense
+    std::vector<std::int8_t> q;       // 3 per (indexed) vertex
+};
+
+struct Decoder { // semantic sampler CVAE decoder (GNM semantic_sampler._MlpDecoder)
+    std::uint32_t latent{0}, condition{0};
+    struct Layer {
+        std::uint32_t in{0}, out{0};
+        bool relu{false};
+        std::vector<float> kernel, bias; // kernel [in][out]
+    };
+    std::vector<Layer> layers;
+};
+
 struct Asset {
     Info info;
     std::vector<float> templ;            // nsrc * 3
@@ -67,10 +85,42 @@ struct Asset {
     std::vector<float> joint_templ;      // nj * 3
     std::vector<float> joint_basis;      // nid * nj * 3
     std::vector<float> weights;          // nsrc * nj
-    std::vector<std::array<float, 3>> id_scale;
-    std::vector<std::int8_t> id_basis;   // nid * nsrc * 3
+    std::vector<IdShape> id;
+    std::vector<std::uint32_t> head_variant_index; // per identity component, its index in GNM HEAD
     std::vector<Shape> shapes;
+    // Format-2 sections (ADR-2630).
+    std::vector<std::uint32_t> mirror;      // GNM mirror_indices
+    std::vector<float> id_mirror;           // nid * nid, [i][j]
+    std::vector<Landmark> landmarks;
+    std::vector<std::string> group_names;
+    std::vector<std::vector<std::uint8_t>> group_bits;
+    std::uint32_t npca{0};
+    std::vector<std::string> pca_names;
+    std::vector<float> gram, cross, o2p; // [nex][nex], [nex][npca], [npca][nex]
+    std::vector<float> pgram;            // [npca][npca]
+    std::uint32_t mask_vertices{0};      // vertices of GNM's expression mask
+    Decoder id_decoder, ex_decoder;
 };
+
+Decoder read_decoder(Reader& r) {
+    Decoder d;
+    d.latent = r.get<std::uint32_t>();
+    d.condition = r.get<std::uint32_t>();
+    const std::uint32_t n = r.get<std::uint32_t>();
+    std::uint32_t expect = d.latent + d.condition;
+    for (std::uint32_t i = 0; i < n; ++i) {
+        Decoder::Layer l;
+        l.in = r.get<std::uint32_t>();
+        l.out = r.get<std::uint32_t>();
+        l.relu = r.get<std::uint32_t>() != 0;
+        if (l.in != expect || l.out == 0 || l.out > 4096) throw std::runtime_error("gnm_head.bin: bad decoder layer");
+        r.array(l.kernel, std::size_t(l.in) * l.out);
+        r.array(l.bias, l.out);
+        expect = l.out;
+        d.layers.push_back(std::move(l));
+    }
+    return d;
+}
 
 const Asset& asset() {
     static const Asset A = [] {
@@ -79,7 +129,7 @@ const Asset& asset() {
         r.need(4);
         if (std::memcmp(r.data.data(), "GGNM", 4) != 0) throw std::runtime_error("gnm_head.bin: bad magic");
         r.at = 4;
-        if (r.get<std::uint32_t>() != 1) throw std::runtime_error("gnm_head.bin: unsupported version");
+        if (r.get<std::uint32_t>() != 2) throw std::runtime_error("gnm_head.bin: unsupported version");
         const std::uint32_t nsrc = r.get<std::uint32_t>(), nren = r.get<std::uint32_t>(), ntri = r.get<std::uint32_t>();
         const std::uint32_t nid = r.get<std::uint32_t>(), nex = r.get<std::uint32_t>(), nj = r.get<std::uint32_t>();
         const std::uint32_t ncomp = r.get<std::uint32_t>();
@@ -104,14 +154,22 @@ const Asset& asset() {
         r.array(a.joint_templ, std::size_t(nj) * 3);
         r.array(a.joint_basis, std::size_t(nid) * nj * 3);
         r.array(a.weights, std::size_t(nsrc) * nj);
-        a.id_scale.resize(nid);
-        a.id_basis.resize(std::size_t(nid) * nsrc * 3);
-        std::vector<std::int8_t> tmp;
+        a.id.resize(nid);
+        std::vector<std::uint16_t> idx16;
         for (std::uint32_t i = 0; i < nid; ++i) {
             a.identity_names.push_back(r.name());
-            for (float& s : a.id_scale[i]) s = r.get<float>();
-            r.array(tmp, std::size_t(nsrc) * 3);
-            std::copy(tmp.begin(), tmp.end(), a.id_basis.begin() + std::ptrdiff_t(std::size_t(i) * nsrc * 3));
+            a.head_variant_index.push_back(r.get<std::uint32_t>());
+            IdShape& s = a.id[i];
+            for (float& v : s.scale) v = r.get<float>();
+            const std::uint32_t n = r.get<std::uint32_t>();
+            if (n > nsrc) throw std::runtime_error("gnm_head.bin: identity support out of range");
+            if (n < nsrc) {
+                r.array(idx16, n);
+                s.index.assign(idx16.begin(), idx16.end());
+                for (const std::uint32_t v : s.index)
+                    if (v >= nsrc) throw std::runtime_error("gnm_head.bin: identity index out of range");
+            }
+            r.array(s.q, std::size_t(n) * 3);
         }
         a.shapes.resize(nex);
         for (std::uint32_t e = 0; e < nex; ++e) {
@@ -123,6 +181,65 @@ const Asset& asset() {
             r.array(s.delta, std::size_t(n) * 3);
             for (const std::uint32_t v : s.index)
                 if (v >= nsrc) throw std::runtime_error("gnm_head.bin: expression index out of range");
+        }
+        // Tagged sections until 0xFFFFFFFF; unknown tags are skipped.
+        for (;;) {
+            r.need(4);
+            std::uint32_t mark;
+            std::memcpy(&mark, r.data.data() + r.at, 4);
+            if (mark == 0xFFFFFFFFu) {
+                r.at += 4;
+                break;
+            }
+            const std::string tag = r.name();
+            const std::uint32_t len = r.get<std::uint32_t>();
+            r.need(len);
+            Reader s{r.data.subspan(r.at, len)};
+            r.at += len;
+            if (tag == "mirror") {
+                s.array(a.mirror, nsrc);
+                if (s.get<std::uint32_t>() != nid) throw std::runtime_error("gnm_head.bin: mirror size");
+                s.array(a.id_mirror, std::size_t(nid) * nid);
+                for (const std::uint32_t v : a.mirror)
+                    if (v >= nsrc) throw std::runtime_error("gnm_head.bin: mirror index out of range");
+            } else if (tag == "landmarks") {
+                const std::uint32_t n = s.get<std::uint32_t>();
+                std::vector<std::uint32_t> li;
+                std::vector<float> lw;
+                s.array(li, std::size_t(n) * 3);
+                s.array(lw, std::size_t(n) * 3);
+                for (std::uint32_t i = 0; i < n; ++i) {
+                    Landmark l;
+                    for (int k = 0; k < 3; ++k) {
+                        l.vertex[std::size_t(k)] = li[i * 3 + std::size_t(k)];
+                        l.weight[std::size_t(k)] = lw[i * 3 + std::size_t(k)];
+                        if (l.vertex[std::size_t(k)] >= nsrc) throw std::runtime_error("gnm_head.bin: landmark out of range");
+                    }
+                    a.landmarks.push_back(l);
+                }
+            } else if (tag == "groups") {
+                const std::uint32_t n = s.get<std::uint32_t>();
+                for (std::uint32_t g = 0; g < n; ++g) {
+                    a.group_names.push_back(s.name());
+                    std::vector<std::uint8_t> bits;
+                    s.array(bits, (nsrc + 7) / 8);
+                    a.group_bits.push_back(std::move(bits));
+                }
+            } else if (tag == "pca_expression") {
+                a.npca = s.get<std::uint32_t>();
+                if (s.get<std::uint32_t>() != nex || a.npca == 0 || a.npca > 4096)
+                    throw std::runtime_error("gnm_head.bin: pca_expression size");
+                for (std::uint32_t i = 0; i < a.npca; ++i) a.pca_names.push_back(s.name());
+                s.array(a.gram, std::size_t(nex) * nex);
+                s.array(a.cross, std::size_t(nex) * a.npca);
+                s.array(a.o2p, std::size_t(a.npca) * nex);
+                s.array(a.pgram, std::size_t(a.npca) * a.npca);
+                a.mask_vertices = s.get<std::uint32_t>();
+            } else if (tag == "sampler.identity") {
+                a.id_decoder = read_decoder(s);
+            } else if (tag == "sampler.expression") {
+                a.ex_decoder = read_decoder(s);
+            }
         }
         if (r.at != r.data.size()) throw std::runtime_error("gnm_head.bin: trailing bytes");
         for (const std::uint32_t v : a.render_src)
@@ -177,12 +294,23 @@ void rest_pose(const Params& p, std::vector<Vec3>& verts, std::array<Vec3, kJoin
     for (std::size_t c = 0; c < kIdentityCount; ++c) {
         const float k = at(p.identity, c);
         if (k == 0.0f) continue;
-        const std::int8_t* q = A.id_basis.data() + c * n * 3;
-        const double sx = double(k) * A.id_scale[c][0], sy = double(k) * A.id_scale[c][1], sz = double(k) * A.id_scale[c][2];
-        for (std::size_t v = 0; v < n; ++v) {
-            acc[v * 3 + 0] += sx * q[v * 3 + 0];
-            acc[v * 3 + 1] += sy * q[v * 3 + 1];
-            acc[v * 3 + 2] += sz * q[v * 3 + 2];
+        if (!std::isfinite(k)) continue;
+        const IdShape& S = A.id[c];
+        const std::int8_t* q = S.q.data();
+        const double sx = double(k) * S.scale[0], sy = double(k) * S.scale[1], sz = double(k) * S.scale[2];
+        if (S.index.empty()) {
+            for (std::size_t v = 0; v < n; ++v) {
+                acc[v * 3 + 0] += sx * q[v * 3 + 0];
+                acc[v * 3 + 1] += sy * q[v * 3 + 1];
+                acc[v * 3 + 2] += sz * q[v * 3 + 2];
+            }
+        } else {
+            for (std::size_t i = 0; i < S.index.size(); ++i) {
+                const std::size_t v = S.index[i];
+                acc[v * 3 + 0] += sx * q[i * 3 + 0];
+                acc[v * 3 + 1] += sy * q[i * 3 + 1];
+                acc[v * 3 + 2] += sz * q[i * 3 + 2];
+            }
         }
     }
     for (std::size_t e = 0; e < kExpressionCount; ++e) {
@@ -199,7 +327,7 @@ void rest_pose(const Params& p, std::vector<Vec3>& verts, std::array<Vec3, kJoin
         double x = A.joint_templ[j * 3], y = A.joint_templ[j * 3 + 1], z = A.joint_templ[j * 3 + 2];
         for (std::size_t c = 0; c < kIdentityCount; ++c) {
             const float k = at(p.identity, c);
-            if (k == 0.0f) continue;
+            if (k == 0.0f || !std::isfinite(k)) continue;
             const float* b = A.joint_basis.data() + (c * kJointCount + j) * 3;
             x += double(k) * b[0], y += double(k) * b[1], z += double(k) * b[2];
         }
@@ -688,6 +816,521 @@ std::vector<std::uint8_t> write_glb(const Head& head, std::span<const Expression
     u32(std::uint32_t(bin.bytes.size())), u32(0x004E4942);
     out.insert(out.end(), bin.bytes.begin(), bin.bytes.end());
     return out;
+}
+
+// ---- Full identity space, mirror, landmarks, groups (ADR-2630) ------------------------------
+
+std::span<const std::uint32_t> head_variant_index() { return asset().head_variant_index; }
+
+std::vector<float> identity_from_head_variant(std::span<const float> head_order) {
+    const Asset& A = asset();
+    std::vector<float> out(kIdentityCount, 0.0f);
+    for (std::size_t i = 0; i < kIdentityCount; ++i) out[i] = at(head_order, A.head_variant_index[i]);
+    return out;
+}
+
+std::vector<float> identity_to_head_variant(std::span<const float> identity) {
+    const Asset& A = asset();
+    std::vector<float> out(kIdentityCount, 0.0f);
+    for (std::size_t i = 0; i < kIdentityCount; ++i) out[A.head_variant_index[i]] = at(identity, i);
+    return out;
+}
+
+std::vector<float> mirror_identity(std::span<const float> identity) {
+    const Asset& A = asset();
+    std::vector<float> out(kIdentityCount, 0.0f);
+    if (A.id_mirror.empty()) return std::vector<float>(identity.begin(), identity.end());
+    for (std::size_t j = 0; j < kIdentityCount; ++j) {
+        const float c = at(identity, j);
+        if (c == 0.0f || !std::isfinite(c)) continue;
+        for (std::size_t i = 0; i < kIdentityCount; ++i) out[i] += A.id_mirror[i * kIdentityCount + j] * c;
+    }
+    return out;
+}
+
+std::vector<float> symmetrize_identity(std::span<const float> identity) {
+    std::vector<float> m = mirror_identity(identity);
+    for (std::size_t i = 0; i < m.size(); ++i) m[i] = 0.5f * (m[i] + at(identity, i));
+    return m;
+}
+
+std::span<const std::uint32_t> mirror_indices() { return asset().mirror; }
+
+double mirror_identity_residual(std::span<const float> identity) {
+    const Asset& A = asset();
+    Params p, q;
+    p.identity.assign(identity.begin(), identity.end());
+    q.identity = mirror_identity(identity);
+    std::vector<Vec3> a, b;
+    std::array<Vec3, kJointCount> j{};
+    rest_pose(p, a, j);
+    rest_pose(q, b, j);
+    // Offsets from the template, so the template's own small asymmetry does not count.
+    double sum = 0;
+    const std::size_t n = A.info.source_vertices;
+    for (std::size_t v = 0; v < n; ++v) {
+        const std::size_t m = A.mirror[v];
+        const Vec3 da{a[m].x - A.templ[m * 3], a[m].y - A.templ[m * 3 + 1], a[m].z - A.templ[m * 3 + 2]};
+        const Vec3 mirrored{-da.x, da.y, da.z};
+        const Vec3 db{b[v].x - A.templ[v * 3], b[v].y - A.templ[v * 3 + 1], b[v].z - A.templ[v * 3 + 2]};
+        const Vec3 e = mirrored - db;
+        sum += double(math::dot(e, e));
+    }
+    return std::sqrt(sum / double(n));
+}
+
+namespace {
+
+std::string mirror_name(const std::string& n) {
+    const auto swap_tail = [&](std::string_view from, std::string_view to) -> std::string {
+        return n.substr(0, n.size() - from.size()) + std::string(to);
+    };
+    const auto ends = [&](std::string_view t) { return n.size() >= t.size() && n.compare(n.size() - t.size(), t.size(), t) == 0; };
+    std::string s = n;
+    // Look directions swap with the side: the left eye looking left mirrors to the right eye
+    // looking right.
+    const auto swap_word = [](std::string& str, std::string_view a, std::string_view b) {
+        const auto pa = str.find(a);
+        if (pa != std::string::npos) {
+            str.replace(pa, a.size(), b);
+            return true;
+        }
+        const auto pb = str.find(b);
+        if (pb != std::string::npos) {
+            str.replace(pb, b.size(), a);
+            return true;
+        }
+        return false;
+    };
+    if (ends("_l")) s = swap_tail("_l", "_r");
+    else if (ends("_r")) s = swap_tail("_r", "_l");
+    else if (ends("_lb")) s = swap_tail("_lb", "_rb");
+    else if (ends("_rb")) s = swap_tail("_rb", "_lb");
+    else if (ends("_lt")) s = swap_tail("_lt", "_rt");
+    else if (ends("_rt")) s = swap_tail("_rt", "_lt");
+    if (s.find("look_left") != std::string::npos || s.find("look_right") != std::string::npos)
+        swap_word(s, "look_left", "look_right");
+    else if (s.starts_with("jaw_sideways_") || s.starts_with("mouth_") || s.starts_with("tongue_"))
+        swap_word(s, "_left", "_right");
+    return s;
+}
+
+const std::vector<int>& expression_mirror_table() {
+    static const std::vector<int> t = [] {
+        std::vector<int> m(kExpressionCount);
+        for (std::size_t e = 0; e < kExpressionCount; ++e) {
+            const int k = expression_index(mirror_name(asset().expression_names[e]));
+            m[e] = k >= 0 ? k : int(e);
+        }
+        return m;
+    }();
+    return t;
+}
+
+bool bit(const std::vector<std::uint8_t>& bits, std::uint32_t v) {
+    return v / 8 < bits.size() && ((bits[v / 8] >> (v % 8)) & 1u) != 0;
+}
+
+int group_of(std::string_view name) {
+    const auto& g = asset().group_names;
+    for (std::size_t i = 0; i < g.size(); ++i)
+        if (g[i] == name) return int(i);
+    return -1;
+}
+
+} // namespace
+
+std::span<const int> expression_mirror() { return expression_mirror_table(); }
+
+std::vector<float> mirror_expression(std::span<const float> expression) {
+    const auto& m = expression_mirror_table();
+    std::vector<float> out(kExpressionCount, 0.0f);
+    for (std::size_t e = 0; e < kExpressionCount; ++e) out[std::size_t(m[e])] = at(expression, e);
+    return out;
+}
+
+std::span<const Landmark> landmark_definitions() { return asset().landmarks; }
+
+std::vector<Vec3> landmarks(std::span<const Vec3> source_vertices) {
+    const Asset& A = asset();
+    std::vector<Vec3> out;
+    out.reserve(A.landmarks.size());
+    for (const Landmark& l : A.landmarks) {
+        Vec3 p{};
+        for (int k = 0; k < 3; ++k) {
+            const std::uint32_t v = l.vertex[std::size_t(k)];
+            if (v < source_vertices.size()) p += source_vertices[v] * l.weight[std::size_t(k)];
+        }
+        out.push_back(p);
+    }
+    return out;
+}
+
+std::span<const std::string> group_names() { return asset().group_names; }
+
+std::vector<std::uint32_t> group_vertices(std::string_view name) {
+    std::vector<std::uint32_t> out;
+    const int g = group_of(name);
+    if (g < 0) return out;
+    const auto& bits = asset().group_bits[std::size_t(g)];
+    for (std::uint32_t v = 0; v < asset().info.source_vertices; ++v)
+        if (bit(bits, v)) out.push_back(v);
+    return out;
+}
+
+bool in_group(std::string_view name, std::uint32_t source_vertex) {
+    const int g = group_of(name);
+    return g >= 0 && bit(asset().group_bits[std::size_t(g)], source_vertex);
+}
+
+namespace {
+
+struct RegionTable {
+    std::vector<std::string> names;             // region labels
+    std::vector<int> region_of;                 // per source vertex, -1 when not skin
+    std::vector<std::vector<RegionShare>> share; // per identity component
+    std::vector<float> reach;
+};
+
+const RegionTable& region_table() {
+    static const RegionTable T = [] {
+        const Asset& A = asset();
+        RegionTable t;
+        const std::size_t n = A.info.source_vertices;
+        t.region_of.assign(n, -1);
+        const int skin = group_of("skin");
+        for (std::size_t g = 0; g < A.group_names.size(); ++g) {
+            const std::string& nm = A.group_names[g];
+            if (!nm.ends_with("_region")) continue;
+            const int r = int(t.names.size());
+            t.names.push_back(nm.substr(0, nm.size() - 7));
+            for (std::uint32_t v = 0; v < n; ++v)
+                if (bit(A.group_bits[g], v) && t.region_of[v] < 0) t.region_of[v] = r;
+        }
+        const int rest = int(t.names.size());
+        t.names.push_back("cranium_and_neck");
+        for (std::uint32_t v = 0; v < n; ++v)
+            if (t.region_of[v] < 0 && skin >= 0 && bit(A.group_bits[std::size_t(skin)], v)) t.region_of[v] = rest;
+        t.share.resize(kIdentityCount);
+        t.reach.assign(kIdentityCount, 0.0f);
+        for (std::size_t c = 0; c < kIdentityCount; ++c) {
+            std::vector<double> e(t.names.size(), 0.0);
+            const IdShape& S = A.id[c];
+            const std::size_t m = S.index.empty() ? n : S.index.size();
+            double total = 0;
+            float far = 0;
+            for (std::size_t i = 0; i < m; ++i) {
+                const std::size_t v = S.index.empty() ? i : S.index[i];
+                const int r = t.region_of[v];
+                if (r < 0) continue;
+                const double x = S.scale[0] * S.q[i * 3], y = S.scale[1] * S.q[i * 3 + 1], z = S.scale[2] * S.q[i * 3 + 2];
+                const double d2 = x * x + y * y + z * z;
+                e[std::size_t(r)] += d2;
+                total += d2;
+                far = std::max(far, float(std::sqrt(d2)));
+            }
+            t.reach[c] = far;
+            if (total <= 0) continue;
+            for (std::size_t r = 0; r < e.size(); ++r)
+                if (e[r] > 0) t.share[c].push_back({t.names[r], float(e[r] / total)});
+            std::sort(t.share[c].begin(), t.share[c].end(), [](const RegionShare& a, const RegionShare& b) { return a.share > b.share; });
+        }
+        return t;
+    }();
+    return T;
+}
+
+} // namespace
+
+std::vector<RegionShare> identity_regions(std::size_t component) {
+    if (component >= kIdentityCount) return {};
+    return region_table().share[component];
+}
+
+float identity_reach(std::size_t component) {
+    return component < kIdentityCount ? region_table().reach[component] : 0.0f;
+}
+
+// ---- PCA expressions <-> FACS ---------------------------------------------------------------
+
+std::span<const std::string> pca_expression_names() { return asset().pca_names; }
+
+FacsFromPca facs_from_pca(std::span<const float> pca, const FacsFromPcaOptions& o) {
+    const Asset& A = asset();
+    const std::size_t ne = kExpressionCount, np = A.npca;
+    FacsFromPca out;
+    out.weights.assign(ne, 0.0f);
+    if (np == 0) return out;
+    std::vector<double> h(ne, 0.0), w(ne, 0.0);
+    std::vector<double> p(np, 0.0);
+    for (std::size_t k = 0; k < np; ++k) {
+        const float v = at(pca, k);
+        p[k] = std::isfinite(v) ? double(v) : 0.0;
+    }
+    for (std::size_t j = 0; j < ne; ++j) {
+        double s = 0;
+        for (std::size_t k = 0; k < np; ++k) s += double(A.cross[j * np + k]) * p[k];
+        h[j] = s;
+    }
+    const double lo = std::min(o.min_weight, o.max_weight), hi = std::max(o.min_weight, o.max_weight);
+    // Projected Gauss-Seidel on min |O w - P p|^2 subject to lo <= w <= hi. The Gram matrix is
+    // symmetric positive definite, so each sweep does not increase the objective.
+    for (int it = 0; it < std::max(1, o.iterations); ++it) {
+        double change = 0;
+        for (std::size_t j = 0; j < ne; ++j) {
+            const double gjj = A.gram[j * ne + j];
+            if (gjj <= 0) continue;
+            double r = h[j];
+            for (std::size_t k = 0; k < ne; ++k)
+                if (k != j) r -= double(A.gram[j * ne + k]) * w[k];
+            const double nw = std::clamp(r / gjj, lo, hi);
+            change = std::max(change, std::abs(nw - w[j]));
+            w[j] = nw;
+        }
+        if (change < 1e-6) break;
+    }
+    // Residual |O w - P p|^2 = w'Gw - 2 w'h + p'Qp over the masked vertices (Q = P'P, baked).
+    double wgw = 0, wh = 0, pqp = 0;
+    for (std::size_t j = 0; j < ne; ++j) {
+        wh += w[j] * h[j];
+        for (std::size_t k = 0; k < ne; ++k) wgw += w[j] * double(A.gram[j * ne + k]) * w[k];
+    }
+    for (std::size_t a = 0; a < np; ++a) {
+        if (p[a] == 0.0) continue;
+        double s = 0;
+        for (std::size_t b = 0; b < np; ++b) s += double(A.pgram[a * np + b]) * p[b];
+        pqp += p[a] * s;
+    }
+    for (std::size_t j = 0; j < ne; ++j) out.weights[j] = float(w[j]);
+    out.residual_m = A.mask_vertices ? std::sqrt(std::max(0.0, wgw - 2 * wh + pqp) / double(A.mask_vertices)) : 0.0;
+    return out;
+}
+
+std::vector<float> pca_from_facs(std::span<const float> facs) {
+    const Asset& A = asset();
+    std::vector<float> out(A.npca, 0.0f);
+    for (std::size_t k = 0; k < A.npca; ++k) {
+        double s = 0;
+        for (std::size_t j = 0; j < kExpressionCount; ++j) s += double(A.o2p[k * kExpressionCount + j]) * at(facs, j);
+        out[k] = float(s);
+    }
+    return out;
+}
+
+// ---- Semantic sampler -----------------------------------------------------------------------
+
+namespace {
+
+std::vector<float> run_decoder(const Decoder& d, std::span<const float> latent, std::span<const float> condition) {
+    if (d.layers.empty()) throw std::runtime_error("gnm_head.bin: no semantic sampler decoder");
+    std::vector<float> x(std::size_t(d.latent) + d.condition, 0.0f);
+    for (std::size_t i = 0; i < d.latent; ++i) x[i] = at(latent, i);
+    for (std::size_t i = 0; i < d.condition; ++i) x[d.latent + i] = at(condition, i);
+    for (const Decoder::Layer& l : d.layers) {
+        std::vector<double> y(l.out);
+        for (std::size_t o = 0; o < l.out; ++o) y[o] = l.bias[o];
+        for (std::size_t i = 0; i < l.in; ++i) {
+            const double xi = x[i];
+            if (xi == 0.0) continue;
+            const float* row = l.kernel.data() + i * l.out;
+            for (std::size_t o = 0; o < l.out; ++o) y[o] += xi * row[o];
+        }
+        x.resize(l.out);
+        for (std::size_t o = 0; o < l.out; ++o) x[o] = float(l.relu ? std::max(0.0, y[o]) : y[o]);
+    }
+    return x;
+}
+
+template <std::size_t N>
+std::array<float, N> normalised(const std::array<float, N>& w) {
+    std::array<float, N> out{};
+    double s = 0;
+    for (const float v : w) s += std::isfinite(v) ? std::max(0.0f, v) : 0.0f;
+    for (std::size_t i = 0; i < N; ++i) {
+        const float v = std::isfinite(w[i]) ? std::max(0.0f, w[i]) : 0.0f;
+        out[i] = s > 0 ? float(v / s) : 1.0f / float(N);
+    }
+    return out;
+}
+
+} // namespace
+
+std::span<const std::string_view> sampler_expression_labels() noexcept {
+    static constexpr std::array<std::string_view, kSamplerExpressionLabels> k = {
+        "surprise",   "disgust",      "suck",   "compress_face", "stretch_face", "happy",      "squint",
+        "platysma",   "blow",         "funneler", "smile_wide",  "corners_down", "pucker",     "wink_left",
+        "wink_right", "mouth_left",   "mouth_right", "lips_roll_in", "snarl",    "tongue_center"};
+    return k;
+}
+
+std::vector<float> sampler_latent(std::uint64_t seed) {
+    const auto mix = [](std::uint64_t z) {
+        z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
+        z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
+        return z ^ (z >> 31);
+    };
+    // The seed is hashed into the start state so neighbouring seeds give unrelated streams (a
+    // plain seed * golden-ratio start would make seed n's stream seed n+1's shifted by one draw).
+    std::uint64_t st = mix(seed ^ 0x2630'5EED'0000'2630ull);
+    const auto next = [&] { return double(mix(st += 0x9E3779B97F4A7C15ull) >> 11) * (1.0 / 9007199254740992.0); };
+    std::vector<float> z(kSamplerLatent);
+    for (std::size_t i = 0; i < z.size(); i += 2) {
+        const double u = 1.0 - next(), v = next();
+        const double r = std::sqrt(-2.0 * std::log(u));
+        z[i] = float(r * std::cos(6.283185307179586 * v));
+        if (i + 1 < z.size()) z[i + 1] = float(r * std::sin(6.283185307179586 * v));
+    }
+    return z;
+}
+
+std::vector<float> decode_identity(std::span<const float> latent, const IdentityCondition& c) {
+    const auto g = normalised(c.gender);
+    const auto e = normalised(c.ethnicity);
+    const std::array<float, 6> cond{g[0], g[1], e[0], e[1], e[2], e[3]};
+    const std::vector<float> head_order = run_decoder(asset().id_decoder, latent, cond);
+    return identity_from_head_variant(head_order);
+}
+
+std::vector<float> sample_identity(const IdentityCondition& condition, std::uint64_t seed) {
+    return decode_identity(sampler_latent(seed), condition);
+}
+
+std::vector<float> decode_pca_expression(std::span<const float> latent, std::span<const float> labels) {
+    std::array<float, kSamplerExpressionLabels> w{};
+    for (std::size_t i = 0; i < w.size(); ++i) w[i] = at(labels, i);
+    return run_decoder(asset().ex_decoder, latent, normalised(w));
+}
+
+std::vector<float> sample_expression(std::span<const float> labels, std::uint64_t seed) {
+    return facs_from_pca(decode_pca_expression(sampler_latent(seed), labels)).weights;
+}
+
+// ---- Anatomy checks -------------------------------------------------------------------------
+
+namespace {
+
+struct CheckData {
+    std::vector<std::array<std::uint32_t, 3>> skin_tris; // source vertices
+    std::array<std::vector<std::uint32_t>, 2> sclera;    // left, right sclera source vertices
+    std::vector<std::uint32_t> socket;                   // skin vertices of the orbital regions
+    std::vector<std::uint32_t> lips;                     // upper and lower lip skin
+    std::vector<std::uint32_t> incisors_front;           // teeth vertices facing the lips
+};
+
+const CheckData& check_data() {
+    static const CheckData D = [] {
+        const Asset& A = asset();
+        CheckData d;
+        for (const Component& c : A.components) {
+            if (c.name != "skin") continue;
+            for (std::uint32_t i = c.first_index; i + 2 < c.first_index + c.index_count; i += 3)
+                d.skin_tris.push_back({A.render_src[A.indices[i]], A.render_src[A.indices[i + 1]], A.render_src[A.indices[i + 2]]});
+        }
+        const std::size_t n = A.info.source_vertices;
+        for (std::uint32_t v = 0; v < n; ++v) {
+            if (in_group("scleras", v)) d.sclera[in_group("left_eye", v) ? 0 : 1].push_back(v);
+            const bool skin = in_group("skin", v);
+            if (skin && (in_group("left_orbital_region", v) || in_group("right_orbital_region", v))) d.socket.push_back(v);
+            if (skin && (in_group("upper_lip", v) || in_group("lower_lip", v))) d.lips.push_back(v);
+        }
+        // Front teeth: teeth vertices within 12 mm of the midline, in front of the dental arch's
+        // centre on the template.
+        double zc = 0;
+        std::vector<std::uint32_t> teeth;
+        for (std::uint32_t v = 0; v < n; ++v)
+            if (in_group("teeth", v)) teeth.push_back(v), zc += A.templ[v * 3 + 2];
+        if (!teeth.empty()) zc /= double(teeth.size());
+        for (const std::uint32_t v : teeth)
+            if (std::abs(A.templ[v * 3]) < 0.012f && A.templ[v * 3 + 2] > zc) d.incisors_front.push_back(v);
+        return d;
+    }();
+    return D;
+}
+
+} // namespace
+
+AnatomyReport check_anatomy(std::span<const Vec3> V, std::span<const float> identity) {
+    const Asset& A = asset();
+    const CheckData& D = check_data();
+    AnatomyReport r;
+    if (V.size() != A.info.source_vertices) return r;
+    Params rest;
+    rest.identity.assign(identity.begin(), identity.end());
+    std::vector<Vec3> R;
+    std::array<Vec3, kJointCount> j{};
+    rest_pose(rest, R, j);
+    for (const auto& t : D.skin_tris) {
+        const Vec3 n = math::cross(V[t[1]] - V[t[0]], V[t[2]] - V[t[0]]);
+        const Vec3 n0 = math::cross(R[t[1]] - R[t[0]], R[t[2]] - R[t[0]]);
+        const float a = math::length(n);
+        if (a * 0.5f < 1e-12f) {
+            ++r.degenerate_triangles;
+            continue;
+        }
+        const float a0 = math::length(n0);
+        if (a0 > 0 && math::dot(n, n0) / (a * a0) < -0.5f) ++r.flipped_triangles;
+    }
+    // Eyeballs: the least-squares sphere through each sclera (GNM's sclera is the front cap of a
+    // sphere, 0.17 mm from it at rest, so its centroid would sit about 6 mm in front of the centre).
+    float radius_sum = 0;
+    int eyes = 0;
+    for (const auto& sc : D.sclera) {
+        if (sc.size() < 4) continue;
+        // |p|^2 = 2 c.p + k, k = r^2 - |c|^2: normal equations in (c, k), about the mean for conditioning.
+        Vec3 mean{};
+        for (const std::uint32_t v : sc) mean += V[v];
+        mean = mean / float(sc.size());
+        double N[4][5] = {};
+        for (const std::uint32_t v : sc) {
+            const Vec3 q = V[v] - mean;
+            const double row[4] = {2.0 * q.x, 2.0 * q.y, 2.0 * q.z, 1.0}, rhs = double(math::dot(q, q));
+            for (int a = 0; a < 4; ++a) {
+                for (int b = 0; b < 4; ++b) N[a][b] += row[a] * row[b];
+                N[a][4] += row[a] * rhs;
+            }
+        }
+        for (int a = 0; a < 4; ++a) { // Gauss-Jordan with partial pivoting
+            int piv = a;
+            for (int b = a + 1; b < 4; ++b)
+                if (std::abs(N[b][a]) > std::abs(N[piv][a])) piv = b;
+            for (int k = 0; k < 5; ++k) std::swap(N[a][k], N[piv][k]);
+            if (std::abs(N[a][a]) < 1e-30) break;
+            for (int b = 0; b < 4; ++b) {
+                if (b == a) continue;
+                const double f = N[b][a] / N[a][a];
+                for (int k = a; k < 5; ++k) N[b][k] -= f * N[a][k];
+            }
+        }
+        const Vec3 cq{float(N[0][4] / N[0][0]), float(N[1][4] / N[1][1]), float(N[2][4] / N[2][2])};
+        const double k = N[3][4] / N[3][3];
+        const float rad = float(std::sqrt(std::max(0.0, k + double(math::dot(cq, cq)))));
+        const Vec3 c = mean + cq;
+        radius_sum += rad, ++eyes;
+        for (const std::uint32_t v : D.socket) {
+            const Vec3 d = V[v] - c;
+            const float dist = math::length(d);
+            if (dist > 2.0f * rad) continue;
+            // Only skin in front of the eyeball's centre counts (the socket wraps behind it).
+            if (d.z <= 0) continue;
+            const float depth = rad - dist;
+            if (depth > 2e-4f) {
+                ++r.lid_in_eye;
+                r.lid_depth = std::max(r.lid_depth, depth);
+            }
+        }
+    }
+    r.eye_radius = eyes ? radius_sum / float(eyes) : 0.0f;
+    // Lips behind the incisors: a lip vertex whose nearest front-tooth vertex lies in front of it.
+    for (const std::uint32_t v : D.lips) {
+        float best = 1e9f;
+        std::uint32_t bt = 0;
+        for (const std::uint32_t t : D.incisors_front) {
+            const float d = math::length(V[t] - V[v]);
+            if (d < best) best = d, bt = t;
+        }
+        if (best < 0.004f && V[bt].z > V[v].z + 5e-4f) ++r.lip_through_teeth;
+    }
+    return r;
 }
 
 } // namespace gamut::anatomy::gnm

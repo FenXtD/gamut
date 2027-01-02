@@ -33,9 +33,11 @@ namespace gamut::anatomy::mimic {
 
 inline constexpr std::size_t kIdentityCount = 45; // body 0..19, head 20..39, hands 40..44
 inline constexpr std::size_t kFacsCount = 72;
-// GNM head identity (ADR-1361): Google's GNM v4.0 head components (gnm::kIdentityCount; head_000..112,
-// teeth_000..009, eyes_000..002), carried onto MIMIC's head. See Params::gnm.
-inline constexpr std::size_t kGnmIdentityCount = 126;
+// GNM head identity (ADR-1361, ADR-2630): Google's GNM v4.0 identity components in gnm::identity_names()
+// order (gnm::kIdentityCount = 253: head_000..112, eyes_000..002, teeth_000..009 as in the OpenXR variant,
+// then the HEAD variant's head_113..169 and teeth_010..079), carried onto MIMIC's head. See Params::gnm.
+// Saved by name, so files written with the 126-component OpenXR set load unchanged.
+inline constexpr std::size_t kGnmIdentityCount = 253;
 // The skin shapes behind facs() and so expressions() (ADR-1362). Mhr: MHR's FACS basis. Gnm: GNM
 // v4.0's expression shapes on the same FACS names (tongueWide, which GNM lacks, stays MHR's); the
 // eye, mouth interior, lash, brow and beard passes run on either.

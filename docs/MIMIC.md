@@ -180,11 +180,13 @@ female presets carry -0.5.
 
 ### GNM head shape
 
-`p.gnm` carries Google's GNM v4.0 head space onto MIMIC's head, so its 113 scan-learned skull and
+`p.gnm` carries Google's GNM v4.0 head space onto MIMIC's head, so its 170 scan-learned skull and
 face components can be combined with MHR's identity and every MIMIC face system.
 Values are in standard deviations (-5 .. 5; -3 .. 3 covers the population), in
-`mimic::gnm_identity_names()` order (`head_000` .. `head_112`, `teeth_000` .. `teeth_009`,
-`eyes_000` .. `eyes_002`).
+`mimic::gnm_identity_names()` order: the OpenXR variant's `head_000` .. `head_112`, `eyes_000` ..
+`eyes_002` and `teeth_000` .. `teeth_009`, then the HEAD variant's `head_113` .. `head_169` and
+`teeth_010` .. `teeth_079` (253 in all, ADR-2630). This is the full identity GNM's prediction,
+fitter and semantic sampler produce; `gnm::identity_from_head_variant` converts from GNM's own order.
 
 GNM's mean head is registered once onto MIMIC's mean head with a similarity transform. The start
 comes from the eye joints, followed by ten trimmed ICP iterations that search pitch and solve
@@ -203,13 +205,14 @@ before the face shapes. Eyes, lids, lashes, brows, teeth, ears, hair, beard, fac
 expressions are then fitted to the GNM-shaped head as usual.
 
 Three standard deviations of `head_000` move the head by up to about 26 mm, and nothing below the
-neck moves. GNM's `teeth_*` and `eyes_*` components move only GNM's own teeth and eyeballs (the
+neck moves. The HEAD-only components `head_113` .. `head_169` are finer (at most 0.30 mm per
+standard deviation). GNM's `teeth_*` and `eyes_*` components move only GNM's own teeth and eyeballs (the
 eye ones by about a millimetre, with no joint motion). MIMIC builds its own, so those values are
 saved but change nothing. Building the correspondence takes about 0.4 s, once per process and only when a body first uses GNM values, and a
 non-zero `gnm` adds about 50 ms to `generate()`.
 
-In `.gbody` the values are `gnm.<name> value` lines, in the Creator the GNM head card (Random GNM
-head, Reset GNM and a slider per head component), and on the command line
+In `.gbody` the values are `gnm.<name> value` lines (by name, so files from before ADR-2630 load
+unchanged), in the Creator the GNM head card (Random GNM head, Reset GNM and a slider per head component), and on the command line
 `gamut body --model mimic --gnm head_000=2,head_004=-1.5` (`gamut body --model mimic --list`
 prints the names and the fit). The design tools treat them as part of the Head feature: `mix()`,
 `inherit()` and `exaggerate()` blend them, and `random()` leaves them at 0.

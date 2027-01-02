@@ -706,7 +706,7 @@ bool mimic_controls(CreatorState& s) {
         const std::string badge = edited ? std::format("{} edited", edited) : std::string{};
         if ((s.filter.empty() || kit::contains_icase("gnm google head skull expressions facs", s.filter)) &&
             kit::component_card("GNM head", kit::Icon::Entity, tk::kAccent, nullptr, badge, !s.filter.empty())) {
-            ImGui::TextDisabled("Google GNM's head space (113 head components, standard deviations).");
+            ImGui::TextDisabled("Google GNM's head space (170 head components, standard deviations; ADR-2630).");
             // ADR-1362: GNM's FACS shapes instead of MHR's, for the preview's expressions and the export.
             bool gnm_faces = d.raw.facs_source == mimic::FacsSource::Gnm;
             if (ImGui::Checkbox("GNM expressions", &gnm_faces)) {

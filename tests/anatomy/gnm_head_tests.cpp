@@ -55,7 +55,9 @@ Reference load_reference() {
     Reference r;
     const std::uint32_t ncase = u32(), nid = u32(), nex = u32(), nj = u32();
     r.stride = u32();
-    REQUIRE(nid == gnm::kIdentityCount);
+    // The reference is GNM's OpenXR variant (126 identity components), the prefix of
+    // identity_names(); gnm_full_tests.cpp checks all 253 against the HEAD variant.
+    REQUIRE(nid == gnm::kOpenXrIdentityCount);
     REQUIRE(nex == gnm::kExpressionCount);
     REQUIRE(nj == gnm::kJointCount);
     const std::size_t nsrc = gnm::info().source_vertices;

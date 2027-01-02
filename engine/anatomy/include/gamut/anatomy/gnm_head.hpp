@@ -2,10 +2,15 @@
 // GNM Head (ADR-1138): Google's scan-learned parametric head, baked into an engine-native asset.
 //
 // One embedded asset (engine/anatomy/data/gnm_head.bin, baked by tools/anatomy/bake_gnm_head.py)
-// holds the OpenXR variant of GNM Head v4.0 (https://github.com/google/GNM, Apache-2.0): a single
-// 17,821-vertex topology (18,437 render vertices after the UV-seam split) with skin, both eyeballs,
-// upper and lower teeth with gums, and a tongue; 126 identity components (113 head, 10 teeth,
-// 3 eyes), 68 FACS-named expression shapes and a 4-joint skinning rig (Neck, Head, Eye.L, Eye.R).
+// holds GNM Head v4.0 (https://github.com/google/GNM, Apache-2.0): a single 17,821-vertex topology
+// (18,437 render vertices after the UV-seam split) with skin, both eyeballs, upper and lower teeth
+// with gums, and a tongue; the full HEAD variant's 253 identity components (ADR-2630: 170 head,
+// 3 eyes, 80 teeth), the OpenXR variant's 68 FACS-named expression shapes and a 4-joint skinning
+// rig (Neck, Head, Eye.L, Eye.R). The two upstream variants share topology, template, rig and the
+// first 113 head, 3 eye and 10 teeth identity components bit for bit, so identity_names() lists
+// the OpenXR variant's 126 first (indices unchanged since ADR-1138) and then the HEAD variant's
+// other 127 (head_113..169, teeth_010..079). GNM's 383 PCA expressions (what GNM Prediction and
+// the semantic sampler produce) are converted to the 68 FACS shapes (facs_from_pca).
 //
 // The model is purely linear, as in GNM's own forward pass:
 //   rest     = template + identity_basis * identity + expression_basis * expression
@@ -30,7 +35,13 @@
 
 namespace gamut::anatomy::gnm {
 
-inline constexpr std::size_t kIdentityCount = 126;  // head_000..112, teeth_000..009, eyes_000..002
+// head_000..112, eyes_000..002, teeth_000..009 (the OpenXR variant, in its order), then
+// head_113..169 and teeth_010..079 (ADR-2630).
+inline constexpr std::size_t kIdentityCount = 253;
+inline constexpr std::size_t kOpenXrIdentityCount = 126; // the OpenXR variant's identity prefix
+inline constexpr std::size_t kHeadComponentCount = 170;  // head_000..169 (skull and face skin)
+inline constexpr std::size_t kPcaExpressionCount = 383;  // GNM HEAD's localised PCA expressions
+inline constexpr std::size_t kLandmarkCount = 68;        // GNM head_sparse_68
 inline constexpr std::size_t kExpressionCount = 68; // FACS action units, snake_case ("jaw_drop")
 inline constexpr std::size_t kJointCount = 4;       // Neck, Head, Eye.L, Eye.R
 
@@ -55,6 +66,111 @@ struct Info {
 [[nodiscard]] int facs_index(std::string_view mhr_facs_name) noexcept;
 // For each render vertex, the GNM source vertex it was split from.
 [[nodiscard]] std::span<const std::uint32_t> render_to_source();
+
+// ---- Full identity space (ADR-2630) ---------------------------------------------------------
+
+// For each identity_names() entry, its index in GNM's HEAD variant (GNM's own 253-vector order:
+// head_000..169, eyes_000..002, teeth_000..079).
+[[nodiscard]] std::span<const std::uint32_t> head_variant_index();
+// A 253-coefficient identity in GNM HEAD order (GMR, the fitter, the semantic sampler) in
+// identity_names() order, and back. Exact permutations; missing entries are 0.
+[[nodiscard]] std::vector<float> identity_from_head_variant(std::span<const float> head_order);
+[[nodiscard]] std::vector<float> identity_to_head_variant(std::span<const float> identity);
+
+// Mirror (x -> -x). GNM's PCA identity space is not closed under mirroring, so the mirror of an
+// identity is the least-squares best identity for the mirrored shape (a baked 253 x 253 operator);
+// mirror_identity_residual() reports how far the mirrored shape is from it (metres RMS over the
+// source vertices). symmetrize_identity() is the average of an identity and its mirror.
+[[nodiscard]] std::vector<float> mirror_identity(std::span<const float> identity);
+[[nodiscard]] std::vector<float> symmetrize_identity(std::span<const float> identity);
+[[nodiscard]] double mirror_identity_residual(std::span<const float> identity);
+// GNM's mirror_indices: the source vertex each source vertex mirrors onto.
+[[nodiscard]] std::span<const std::uint32_t> mirror_indices();
+// For each expression_names() entry, its mirror partner (_l <-> _r, _lb <-> _rb, jaw_sideways_left
+// <-> _right, mouth_left <-> mouth_right, tongue_left <-> tongue_right, eyes_look_left_l <->
+// eyes_look_right_r ...; centre shapes map to themselves).
+[[nodiscard]] std::span<const int> expression_mirror();
+[[nodiscard]] std::vector<float> mirror_expression(std::span<const float> expression);
+
+// ---- Landmarks and vertex groups (ADR-2630) -------------------------------------------------
+
+// GNM's head_sparse_68 landmarks: three source vertices and barycentric weights each, in the
+// 68-point (iBUG-style) order GNM's fitter uses.
+struct Landmark {
+    std::array<std::uint32_t, 3> vertex{};
+    std::array<float, 3> weight{};
+};
+[[nodiscard]] std::span<const Landmark> landmark_definitions();
+// The 68 landmarks on `source_vertices` (evaluate()'s output, or any mesh on GNM's topology).
+[[nodiscard]] std::vector<math::Vec3> landmarks(std::span<const math::Vec3> source_vertices);
+
+// GNM's 46 vertex groups ("skin", "upper_lip", "scleras", "corneas", "eye_sockets",
+// "nose_region", "left_cheek_region", ...).
+[[nodiscard]] std::span<const std::string> group_names();
+// Source vertices of a group, ascending; empty when there is no such group.
+[[nodiscard]] std::vector<std::uint32_t> group_vertices(std::string_view name);
+[[nodiscard]] bool in_group(std::string_view name, std::uint32_t source_vertex);
+
+// Where each identity component moves the face: its squared displacement shared out over GNM's
+// facial region groups (forehead, brows, temples, orbits, zygomatic, nose, parotid, infraorbital,
+// cheeks, lips, chin; the rest of the skin is "cranium_and_neck"), largest first.
+struct RegionShare {
+    std::string region;
+    float share{0}; // 0 .. 1 of the component's skin motion
+};
+[[nodiscard]] std::vector<RegionShare> identity_regions(std::size_t component);
+// The largest skin motion of a component per standard deviation (metres).
+[[nodiscard]] float identity_reach(std::size_t component);
+
+// ---- PCA expressions <-> FACS (ADR-2630) ----------------------------------------------------
+
+[[nodiscard]] std::span<const std::string> pca_expression_names();
+// FACS weights (expression_names() order) whose shape best matches GNM HEAD PCA `pca` over the
+// skin, lower teeth and tongue (GNM's own expression mask), each kept within [min_weight,
+// max_weight] (a bounded least-squares solve by projected Gauss-Seidel on the baked Gram matrix).
+// `residual_m` is the RMS distance between the two shapes over the masked vertices.
+struct FacsFromPcaOptions {
+    float min_weight{0.0f};
+    float max_weight{1.0f};
+    int iterations{64};
+};
+struct FacsFromPca {
+    std::vector<float> weights;
+    double residual_m{0};
+};
+[[nodiscard]] FacsFromPca facs_from_pca(std::span<const float> pca, const FacsFromPcaOptions& options = {});
+// GNM's OpenXRToPCAConverter: (P'P + 1e-4 I)^-1 P' O facs.
+[[nodiscard]] std::vector<float> pca_from_facs(std::span<const float> facs);
+
+// ---- Semantic sampler (ADR-2630) ------------------------------------------------------------
+// GNM's conditional-VAE decoders (gnm.shape.semantic_sampler), run in C++. Latents are 64
+// standard normals; conditions are class weights (normalised to sum 1). Random draws use Gamut's
+// own deterministic generator (seeded), not NumPy's, so a seed gives the same head on every
+// machine but not the same head as GNM's Python sampler with that seed.
+
+enum class Gender : std::uint8_t { Female = 0, Male = 1 };
+enum class Ethnicity : std::uint8_t { MiddleEastern = 0, Asian = 1, White = 2, Black = 3 };
+inline constexpr std::size_t kSamplerLatent = 64;
+inline constexpr std::size_t kSamplerExpressionLabels = 20;
+// GNM's expression labels in its order: "surprise", "disgust", "suck", "compress_face",
+// "stretch_face", "happy", "squint", "platysma", "blow", "funneler", "smile_wide", "corners_down",
+// "pucker", "wink_left", "wink_right", "mouth_left", "mouth_right", "lips_roll_in", "snarl",
+// "tongue_center".
+[[nodiscard]] std::span<const std::string_view> sampler_expression_labels() noexcept;
+
+struct IdentityCondition {
+    std::array<float, 2> gender{0.5f, 0.5f};                 // Gender order
+    std::array<float, 4> ethnicity{0.25f, 0.25f, 0.25f, 0.25f}; // Ethnicity order
+};
+// The decoder on an explicit latent (identity_names() order, 253 values).
+[[nodiscard]] std::vector<float> decode_identity(std::span<const float> latent, const IdentityCondition& condition);
+[[nodiscard]] std::vector<float> sample_identity(const IdentityCondition& condition, std::uint64_t seed);
+// The expression decoder: 383 PCA coefficients for a latent and label weights.
+[[nodiscard]] std::vector<float> decode_pca_expression(std::span<const float> latent, std::span<const float> labels);
+// A sampled expression as FACS weights (facs_from_pca of the decoded PCA expression).
+[[nodiscard]] std::vector<float> sample_expression(std::span<const float> labels, std::uint64_t seed);
+// 64 standard normals from `seed` (splitmix64 + Box-Muller).
+[[nodiscard]] std::vector<float> sampler_latent(std::uint64_t seed);
 
 // Inputs of GNM's forward pass. Missing trailing entries are 0; extra entries are ignored.
 // Identity coefficients are in standard deviations (about -3 .. 3 covers the population);
@@ -113,5 +229,22 @@ struct Head {
 
 // Self-checks: finite data, index bounds, weight sums, component coverage.
 [[nodiscard]] std::vector<std::string> validate(const Head& head);
+
+// ---- Anatomy checks (ADR-2630) --------------------------------------------------------------
+// Geometry checks on evaluate()'s source vertices for a posed or expressive head: degenerate and
+// flipped skin triangles against the rest head, eyelid skin inside the eyeballs, and teeth through
+// the lips. Distances are in metres. The lid and lip checks take GNM's axes (+z forward), so pass
+// an unrotated head (Params::rotation all zero). GNM's own expression shapes fold a few skin
+// triangles in deep creases at full weight (brow_lowerer_l/r 35 each, lips_toward 30, measured on
+// GNM's NumPy model), so a non-zero flipped count is not by itself a Gamut defect.
+struct AnatomyReport {
+    std::size_t degenerate_triangles{0}; // skin triangles with area below 1e-12 m^2
+    std::size_t flipped_triangles{0};    // skin triangles whose normal turned more than 120 degrees
+    std::size_t lid_in_eye{0};           // orbital skin vertices over 0.2 mm inside a fitted eyeball sphere
+    float lid_depth{0};                  // deepest of those below the eyeball surface
+    std::size_t lip_through_teeth{0};    // lip vertices behind the upper or lower incisors' front
+    float eye_radius{0};                 // least-squares sclera sphere radius (mean of both)
+};
+[[nodiscard]] AnatomyReport check_anatomy(std::span<const math::Vec3> source_vertices, std::span<const float> identity = {});
 
 } // namespace gamut::anatomy::gnm
