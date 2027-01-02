@@ -754,9 +754,12 @@ void Editor::draw_bt_details(const std::optional<ai::TreeDebug>& live) {
             changed |= ImGui::DragFloat("##dev", &edit.deviation, 0.05f, 0.0f, 3600.0f, "%.2f s");
         }
         const bool keyed = t == NodeType::Check || t == NodeType::Guard || t == NodeType::Set || t == NodeType::Clear ||
-                           t == NodeType::MoveTo || t == NodeType::RandomPoint || t == NodeType::Query;
+                           t == NodeType::MoveTo || t == NodeType::RandomPoint || t == NodeType::Query ||
+                           t == NodeType::ReserveObject || t == NodeType::ReleaseObject;
         if (keyed) {
-            field(t == NodeType::RandomPoint || t == NodeType::Query ? "Store the point in" : "Blackboard key");
+            field(t == NodeType::RandomPoint || t == NodeType::Query || t == NodeType::ReserveObject ? "Store the point in"
+                  : t == NodeType::ReleaseObject                                                   ? "Clear the keys of (optional)"
+                                                                                                   : "Blackboard key");
             changed |= ImGui::InputText("##key", &edit.key);
             // Offer keys the tree already uses or defines.
             if (ImGui::BeginPopupContextItem("##keys")) {
@@ -800,6 +803,13 @@ void Editor::draw_bt_details(const std::optional<ai::TreeDebug>& live) {
             changed |= ImGui::DragFloat("##rad", &edit.radius, 0.1f, 0.0f, 1000.0f, "%.1f m");
         }
         if (t == NodeType::Query) changed |= query_editor(edit.query);
+        if (t == NodeType::ReserveObject) {
+            field("Activity");
+            changed |= ImGui::InputText("##activity", &edit.activity);
+            field("Search radius (0 = any distance)");
+            changed |= ImGui::DragFloat("##srad", &edit.radius, 0.1f, 0.0f, 1000.0f, "%.1f m");
+            ImGui::TextDisabled("Also stores the object in <key>_object and the slot number in <key>_slot.");
+        }
         if (t == NodeType::Action) {
             field("Action name");
             changed |= ImGui::InputText("##act", &edit.action);

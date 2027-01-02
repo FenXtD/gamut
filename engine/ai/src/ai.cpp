@@ -108,6 +108,7 @@ std::string label(const Node& n) {
     if (!n.name.empty()) return n.name;
     std::string out(node_type_name(n.type));
     if (!n.action.empty() && (n.type == NodeType::Action || n.type == NodeType::Log)) out += " " + n.action;
+    else if (n.type == NodeType::ReserveObject) out += " " + n.activity;
     else if (!n.key.empty()) out += " " + n.key;
     if (n.type == NodeType::Wait || n.type == NodeType::Cooldown || n.type == NodeType::Timeout)
         out += std::format(" {:g}s", n.seconds);
@@ -199,6 +200,159 @@ struct AiSystem::Impl {
     std::unordered_map<Entity, ScriptQuery, ecs::EntityHash> script_query;
     std::unordered_set<std::string> warned_actions;
     const Scene* scene{nullptr};
+
+    // ---- smart objects (ADR-2683) ----
+    struct SlotRecord {
+        Entity user;              // null: not reserved
+        double free_at{-1e300};   // cooling down until this clock time
+    };
+    struct Reservation {
+        Entity object;
+        std::uint32_t slot{0};
+        double at{0};
+    };
+    std::unordered_map<Entity, std::vector<SlotRecord>, ecs::EntityHash> slot_records; // by object
+    std::unordered_map<Entity, Reservation, ecs::EntityHash> reservations;            // by user
+
+    // Forget everything tied to the previous scene.
+    void rebind(const Scene& scene_) {
+        if (scene == &scene_) return;
+        instances.clear();
+        blackboards.clear();
+        perception.clear();
+        last_query.clear();
+        script_query.clear();
+        slot_records.clear();
+        reservations.clear();
+        scene = &scene_;
+    }
+
+    static std::uint32_t slot_count(const SmartObjectComponent& so) {
+        return so.slots.empty() ? 1u : static_cast<std::uint32_t>(std::min(so.slots.size(), kMaxSmartObjectSlots));
+    }
+    static float seconds(float v) { return std::isfinite(v) ? std::max(v, 0.0f) : 0.0f; }
+    static std::optional<math::Vec3> slot_position(const Scene& sc, Entity obj, const SmartObjectComponent& so, std::uint32_t i) {
+        const math::Vec3 local = so.slots.empty() ? math::Vec3{} : so.slots[i];
+        const math::Vec3 p = sc.world_matrix(obj).transform_point(local);
+        if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) return std::nullopt;
+        return p;
+    }
+
+    const SlotRecord* record(Entity obj, std::uint32_t i) const {
+        const auto it = slot_records.find(obj);
+        return it == slot_records.end() || i >= it->second.size() ? nullptr : &it->second[i];
+    }
+    bool slot_free(Entity obj, std::uint32_t i) const {
+        const SlotRecord* r = record(obj, i);
+        return !r || (r->user.is_null() && clock + 1e-9 >= r->free_at);
+    }
+
+    // The user's reservation ends; its slot cools down for `cooldown` seconds.
+    void drop(Entity user, float cooldown) {
+        const auto it = reservations.find(user);
+        if (it == reservations.end()) return;
+        const Reservation r = it->second;
+        reservations.erase(it);
+        const auto rec = slot_records.find(r.object);
+        if (rec == slot_records.end() || r.slot >= rec->second.size() || rec->second[r.slot].user != user) return;
+        rec->second[r.slot].user = {};
+        rec->second[r.slot].free_at = clock + cooldown;
+    }
+
+    void take(Scene& sc, Entity user, Entity obj, std::uint32_t i, std::uint32_t count) {
+        if (const auto it = reservations.find(user); it != reservations.end()) {
+            const auto* old = sc.world().get<SmartObjectComponent>(it->second.object);
+            drop(user, old ? seconds(old->cooldown) : 0.0f);
+        }
+        auto& recs = slot_records[obj];
+        if (recs.size() < count) recs.resize(count);
+        recs[i].user = user;
+        reservations[user] = {obj, i, clock};
+    }
+
+    // Ends reservations whose user or object is gone, whose object stopped offering the slot
+    // and those held past `reservation_time`; forgets objects that no longer exist.
+    void prune(Scene& sc) {
+        auto& w = sc.world();
+        std::vector<std::pair<Entity, float>> ended;
+        for (const auto& [user, r] : reservations) {
+            const SmartObjectComponent* so = w.alive(r.object) ? w.get<SmartObjectComponent>(r.object) : nullptr;
+            bool end = !w.alive(user) || !so || !so->enabled || r.slot >= slot_count(*so);
+            if (!end && seconds(so->reservation_time) > 0 && clock - r.at + 1e-6 >= seconds(so->reservation_time)) end = true;
+            if (end) ended.emplace_back(user, so ? seconds(so->cooldown) : 0.0f);
+        }
+        for (const auto& [user, cd] : ended) drop(user, cd);
+        std::erase_if(slot_records, [&](const auto& kv) { return !w.alive(kv.first) || !w.has<SmartObjectComponent>(kv.first); });
+    }
+
+    std::optional<SmartObjectClaim> claim_of(Scene& sc, Entity user) const {
+        const auto it = reservations.find(user);
+        if (it == reservations.end()) return std::nullopt;
+        const Reservation& r = it->second;
+        auto& w = sc.world();
+        const SmartObjectComponent* so = w.alive(r.object) && w.alive(user) ? w.get<SmartObjectComponent>(r.object) : nullptr;
+        if (!so || !so->enabled || r.slot >= slot_count(*so)) return std::nullopt;
+        const auto p = slot_position(sc, r.object, *so, r.slot);
+        if (!p) return std::nullopt;
+        return SmartObjectClaim{r.object, r.slot, *p};
+    }
+
+    std::optional<SmartObjectClaim> reserve_nearest(Scene& sc, Entity user, std::string_view activity, float radius) {
+        auto& w = sc.world();
+        if (!w.alive(user) || activity.empty()) return std::nullopt;
+        prune(sc);
+        if (const auto it = reservations.find(user); it != reservations.end()) {
+            const auto* so = w.get<SmartObjectComponent>(it->second.object);
+            if (so && so->activity == activity)
+                if (auto c = claim_of(sc, user)) return c;
+        }
+        radius = seconds(radius);
+        const math::Vec3 from = world_position(sc, user);
+        struct Best {
+            Entity obj;
+            std::uint32_t slot{0}, count{0};
+            math::Vec3 pos;
+            float d2{0};
+        };
+        std::optional<Best> best;
+        w.each<SmartObjectComponent>([&](Entity o, SmartObjectComponent& so) {
+            if (!so.enabled || so.activity != activity || o == user) return;
+            const std::uint32_t count = slot_count(so);
+            for (std::uint32_t i = 0; i < count; ++i) {
+                if (!slot_free(o, i)) continue;
+                const auto p = slot_position(sc, o, so, i);
+                if (!p) continue;
+                const math::Vec3 d = *p - from;
+                const float d2 = d.x * d.x + d.y * d.y + d.z * d.z;
+                if (radius > 0 && d2 > radius * radius) continue;
+                if (!best || d2 < best->d2) best = Best{o, i, count, *p, d2};
+            }
+        });
+        if (!best) return std::nullopt;
+        take(sc, user, best->obj, best->slot, best->count);
+        return SmartObjectClaim{best->obj, best->slot, best->pos};
+    }
+
+    bool reserve_slot(Scene& sc, Entity user, Entity obj, std::uint32_t i) {
+        auto& w = sc.world();
+        if (!w.alive(user) || !w.alive(obj) || user == obj) return false;
+        prune(sc);
+        const auto* so = w.get<SmartObjectComponent>(obj);
+        if (!so || !so->enabled || i >= slot_count(*so) || !slot_position(sc, obj, *so, i)) return false;
+        if (const auto it = reservations.find(user); it != reservations.end() && it->second.object == obj && it->second.slot == i)
+            return true;
+        if (!slot_free(obj, i)) return false;
+        take(sc, user, obj, i, slot_count(*so));
+        return true;
+    }
+
+    bool release(Scene& sc, Entity user) {
+        const auto it = reservations.find(user);
+        if (it == reservations.end()) return false;
+        const auto* so = sc.world().alive(it->second.object) ? sc.world().get<SmartObjectComponent>(it->second.object) : nullptr;
+        drop(user, so ? seconds(so->cooldown) : 0.0f);
+        return true;
+    }
 
     // Per-tick context.
     Scene* s{nullptr};
@@ -383,6 +537,22 @@ struct AiSystem::Impl {
         case NodeType::Succeed: return NodeStatus::Success;
         case NodeType::Fail: return NodeStatus::Failure;
         case NodeType::Log: GAMUT_LOG_INFO("ai", "{}", n.action); return NodeStatus::Success;
+        case NodeType::ReserveObject: {
+            const auto c = reserve_nearest(*s, e, n.activity, n.radius);
+            if (!c) return NodeStatus::Failure;
+            bb->set(n.key, c->position);
+            bb->set(n.key + "_object", c->object);
+            bb->set(n.key + "_slot", static_cast<double>(c->slot));
+            return NodeStatus::Success;
+        }
+        case NodeType::ReleaseObject:
+            (void)release(*s, e);
+            if (!n.key.empty()) {
+                bb->erase(n.key);
+                bb->erase(n.key + "_object");
+                bb->erase(n.key + "_slot");
+            }
+            return NodeStatus::Success;
         }
         return NodeStatus::Failure;
     }
@@ -727,14 +897,7 @@ bool AiSystem::has_action(std::string_view name) const noexcept {
 void AiSystem::set_tree(Scene& scene, Entity e, std::shared_ptr<const BehaviorTree> tree) {
     Impl& im = *impl_;
     if (!scene.world().alive(e)) return;
-    if (im.scene != &scene) {
-        im.instances.clear();
-        im.blackboards.clear();
-        im.perception.clear();
-        im.last_query.clear();
-        im.script_query.clear();
-        im.scene = &scene;
-    }
+    im.rebind(scene);
     Instance& inst = im.instances[e];
     im.s = &scene;
     im.e = e;
@@ -759,14 +922,7 @@ void AiSystem::reload(std::string_view path) {
 Blackboard* AiSystem::blackboard(Scene& scene, Entity e) {
     if (!scene.world().alive(e)) return nullptr;
     Impl& im = *impl_;
-    if (im.scene != &scene) {
-        im.instances.clear();
-        im.blackboards.clear();
-        im.perception.clear();
-        im.last_query.clear();
-        im.script_query.clear();
-        im.scene = &scene;
-    }
+    im.rebind(scene);
     Blackboard& b = im.blackboards[e];
     b.set_clock(im.clock); // changes from scripts are stamped with the latest update's time
     return &b;
@@ -799,6 +955,69 @@ void AiSystem::report_noise(math::Vec3 position, float loudness, Entity source) 
     impl_->noises.push_back({position, std::isfinite(loudness) ? loudness : 0.0f, source});
 }
 
+// ---- smart objects (ADR-2683) ----------------------------------------------------------------------
+
+std::string_view slot_state_name(SlotState s) noexcept {
+    switch (s) {
+    case SlotState::Free: return "free";
+    case SlotState::Reserved: return "reserved";
+    case SlotState::Cooling: return "cooling";
+    case SlotState::Disabled: return "disabled";
+    }
+    return "free";
+}
+
+std::optional<SmartObjectClaim> AiSystem::reserve_smart_object(Scene& scene, Entity user, std::string_view activity,
+                                                               float radius) {
+    Impl& im = *impl_;
+    im.rebind(scene);
+    return im.reserve_nearest(scene, user, activity, radius);
+}
+
+bool AiSystem::reserve_smart_object_slot(Scene& scene, Entity user, Entity object, std::uint32_t slot) {
+    Impl& im = *impl_;
+    im.rebind(scene);
+    return im.reserve_slot(scene, user, object, slot);
+}
+
+bool AiSystem::release_smart_object(Scene& scene, Entity user) {
+    Impl& im = *impl_;
+    if (im.scene != &scene) return false;
+    return im.release(scene, user);
+}
+
+std::optional<SmartObjectClaim> AiSystem::smart_object_reservation(Scene& scene, Entity user) const {
+    const Impl& im = *impl_;
+    if (im.scene != &scene) return std::nullopt;
+    return im.claim_of(scene, user);
+}
+
+std::vector<SmartObjectSlot> AiSystem::smart_object_slots(Scene& scene, Entity object) const {
+    const Impl& im = *impl_;
+    std::vector<SmartObjectSlot> out;
+    auto& w = scene.world();
+    const auto* so = w.alive(object) ? w.get<SmartObjectComponent>(object) : nullptr;
+    if (!so) return out;
+    const bool mine = im.scene == &scene;
+    const std::uint32_t count = Impl::slot_count(*so);
+    out.reserve(count);
+    for (std::uint32_t i = 0; i < count; ++i) {
+        SmartObjectSlot slot;
+        slot.position = Impl::slot_position(scene, object, *so, i).value_or(math::Vec3{});
+        const Impl::SlotRecord* r = mine ? im.record(object, i) : nullptr;
+        if (!so->enabled) slot.state = SlotState::Disabled;
+        else if (r && !r->user.is_null() && w.alive(r->user)) {
+            slot.state = SlotState::Reserved;
+            slot.user = r->user;
+        } else if (r && im.clock + 1e-9 < r->free_at) {
+            slot.state = SlotState::Cooling;
+            slot.cooldown_left = static_cast<float>(r->free_at - im.clock);
+        }
+        out.push_back(slot);
+    }
+    return out;
+}
+
 void AiSystem::update(Scene& scene, float dt) {
     update_perception(scene, dt);
     update_trees(scene, dt);
@@ -807,14 +1026,7 @@ void AiSystem::update(Scene& scene, float dt) {
 void AiSystem::update_perception(Scene& scene, float dt) {
     Impl& im = *impl_;
     if (!std::isfinite(dt) || dt < 0) dt = 0;
-    if (im.scene != &scene) {
-        im.instances.clear();
-        im.blackboards.clear();
-        im.perception.clear();
-        im.last_query.clear();
-        im.script_query.clear();
-        im.scene = &scene;
-    }
+    im.rebind(scene);
     im.s = &scene;
     im.clock += dt;
     for (auto& [be, b] : im.blackboards) b.set_clock(im.clock); // perception writes are stamped now too
@@ -830,6 +1042,7 @@ void AiSystem::update_trees(Scene& scene, float dt) {
     im.s = &scene;
 
     auto& w = scene.world();
+    im.prune(scene); // reservations of dead users, removed objects and expired holds end first (ADR-2683)
     std::vector<std::pair<Entity, BehaviorTreeComponent>> trees;
     w.each<BehaviorTreeComponent>([&](Entity e, BehaviorTreeComponent& c) { trees.emplace_back(e, c); });
     for (auto& [e, inst] : im.instances) inst.seen = false;
@@ -901,6 +1114,8 @@ void AiSystem::update_trees(Scene& scene, float dt) {
     std::erase_if(im.last_query, [&](const auto& kv) { return !w.alive(kv.first) || !im.instances.contains(kv.first); });
     for (auto& [qe, sq] : im.script_query) sq.age += dt;
     std::erase_if(im.script_query, [&](const auto& kv) { return !w.alive(kv.first) || kv.second.age > kScriptQueryShown; });
+    im.prune(scene);
+    stats_.reservations = static_cast<std::uint32_t>(im.reservations.size());
     im.s = nullptr;
 }
 
@@ -955,6 +1170,24 @@ void AiSystem::debug_lines(Scene& scene, std::vector<DebugLine>& out) const {
             out.push_back({eye, ps.visible ? scene.world_matrix(ps.target).transform_point({}) : ps.last_position,
                            ps.visible ? kSeen : kLost});
         if (ps.heard) out.push_back({eye, ps.noise_position, kHeard});
+    });
+    // Smart-object slots (ADR-2683): a ring per slot, green free, red reserved (joined to its
+    // user), grey cooling down or disabled.
+    constexpr math::Color kFree{0.3f, 0.9f, 0.4f, 1}, kTaken{1.0f, 0.3f, 0.25f, 1}, kIdle{0.5f, 0.5f, 0.5f, 1};
+    scene.world().each<SmartObjectComponent>([&](Entity o, SmartObjectComponent&) {
+        for (const SmartObjectSlot& slot : smart_object_slots(scene, o)) {
+            const math::Color c = slot.state == SlotState::Free ? kFree : slot.state == SlotState::Reserved ? kTaken : kIdle;
+            constexpr int kSegments = 8;
+            constexpr float kRing = 0.25f;
+            for (int i = 0; i < kSegments; ++i) {
+                const float a0 = 2.0f * std::numbers::pi_v<float> * static_cast<float>(i) / kSegments;
+                const float a1 = 2.0f * std::numbers::pi_v<float> * static_cast<float>(i + 1) / kSegments;
+                out.push_back({slot.position + math::Vec3{std::sin(a0) * kRing, 0, std::cos(a0) * kRing},
+                               slot.position + math::Vec3{std::sin(a1) * kRing, 0, std::cos(a1) * kRing}, c});
+            }
+            if (slot.state == SlotState::Reserved && scene.world().alive(slot.user))
+                out.push_back({slot.position, scene.world_matrix(slot.user).transform_point({}), c});
+        }
     });
     // The last environment query of each tree: small crosses for candidates (green passed, grey
     // rejected) and a tall marker joined to the entity for the best point.
@@ -1013,6 +1246,13 @@ void register_components() {
             .field(&PerceptibleComponent::team, "team", {.tooltip = "Team bits matched against Perception target_mask", .hint = "bitmask16"})
             .field(&PerceptibleComponent::height, "height", {.min = -100, .max = 100, .speed = 0.01f, .tooltip = "Aim point above the origin"})
             .field(&PerceptibleComponent::enabled, "enabled")
+            .commit();
+        scene::Schema<SmartObjectComponent>("SmartObject", "AI")
+            .field(&SmartObjectComponent::activity, "activity", {.tooltip = "What agents use it for (reserve_object activity, e.g. sit, cover)"})
+            .field(&SmartObjectComponent::slots, "slots", {.speed = 0.05f, .tooltip = "One user's spot each, in entity space (none: one slot at the origin)"})
+            .field(&SmartObjectComponent::cooldown, "cooldown", {.min = 0, .max = 600, .speed = 0.05f, .tooltip = "Seconds a released slot stays unavailable"})
+            .field(&SmartObjectComponent::reservation_time, "reservation_time", {.min = 0, .max = 3600, .speed = 0.1f, .tooltip = "Seconds a reservation lasts (0 = until released)"})
+            .field(&SmartObjectComponent::enabled, "enabled", {.tooltip = "Disabling frees every slot"})
             .commit();
     });
 }

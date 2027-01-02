@@ -99,6 +99,10 @@ enum class NodeType : std::uint8_t {
     Wait, Check, Set, Clear, MoveTo, RandomPoint, Action, Succeed, Fail, Log,
     Query, // environment query (ADR-0460): best point stored in `key`, its score in `<key>_score`
     Utility, // composite (ADR-0494): scores children by their considerations, runs the best first
+    // ADR-2683: smart objects. ReserveObject reserves the nearest free slot of a SmartObject
+    // offering `activity` within `radius` and stores its position in `key` (the object in
+    // `<key>_object`, the slot index in `<key>_slot`); ReleaseObject frees the entity's slot.
+    ReserveObject, ReleaseObject,
 };
 [[nodiscard]] std::string_view node_type_name(NodeType t) noexcept;
 
@@ -182,9 +186,10 @@ struct Node {
     bool reactive{false};       // Sequence/Selector re-evaluate earlier children every tick
     float acceptance{0.5f};     // MoveTo arrival distance (m)
     float speed{3.5f};          // MoveTo speed for entities without a NavAgent (m/s)
-    float radius{8.0f};         // RandomPoint search radius around the entity (m)
+    float radius{8.0f};         // RandomPoint, ReserveObject: search radius around the entity (m; ReserveObject: 0 = any)
     std::string action;         // Action name / Log message
     EnvQuery query;             // Query
+    std::string activity;       // ReserveObject: the SmartObject activity to look for (ADR-2683)
     // Utility (ADR-0494). On a utility composite: `momentum` is the bonus (0.1 = +10%) the running
     // child gets when children are re-scored, so near-equal options do not flip every tick, and
     // `seconds` is the time between re-scorings while a child runs (0 = every tick). On any child
@@ -267,6 +272,38 @@ struct PerceptibleComponent {
     friend bool operator==(const PerceptibleComponent&, const PerceptibleComponent&) = default;
 };
 
+// ADR-2683: a place or thing agents use ("sit", "cover", "workbench"). Each slot is one user's
+// spot, a point in the object's local space (none: one slot at the origin). An agent reserves a
+// slot before walking to it, so two agents never head for the same chair; a slot frees when its
+// user releases it, dies, or holds it longer than `reservation_time`, and is then unavailable
+// for `cooldown` seconds.
+struct SmartObjectComponent {
+    std::string activity{"use"};
+    std::vector<math::Vec3> slots;   // local positions (empty: one slot at the origin)
+    float cooldown{0.0f};            // seconds a released slot stays unavailable
+    float reservation_time{0.0f};    // seconds a reservation lasts (0 = until released)
+    bool enabled{true};              // disabling frees every slot
+    friend bool operator==(const SmartObjectComponent&, const SmartObjectComponent&) = default;
+};
+inline constexpr std::size_t kMaxSmartObjectSlots = 64;
+
+// A reserved slot: the object, the slot index and the slot's world position.
+struct SmartObjectClaim {
+    Entity object;
+    std::uint32_t slot{0};
+    math::Vec3 position;
+};
+
+enum class SlotState : std::uint8_t { Free, Reserved, Cooling, Disabled };
+[[nodiscard]] std::string_view slot_state_name(SlotState s) noexcept;
+
+struct SmartObjectSlot {
+    math::Vec3 position;     // world space
+    SlotState state{SlotState::Free};
+    Entity user;             // Reserved: who holds it
+    float cooldown_left{0};  // Cooling: seconds until it is free
+};
+
 // What a perceiver currently notices (AiSystem::perception).
 struct PerceptionState {
     Entity target;             // current target (kept for `memory` seconds after losing sight)
@@ -308,6 +345,7 @@ struct AiStats {
     std::uint64_t ticks{0};
     std::uint32_t load_errors{0};
     std::uint32_t lod_skipped{0}; // trees not due this frame under simulation LOD (ADR-0165)
+    std::uint32_t reservations{0}; // smart-object slots held after the last update (ADR-2683)
 };
 
 // Reads tree text by asset path (e.g. from the project's assets folder or a package mount).
@@ -358,8 +396,26 @@ public:
     void update_perception(scene::Scene& scene, float dt);
     void update_trees(scene::Scene& scene, float dt);
 
+    // ---- smart objects (ADR-2683) ----
+    // Reserves the free slot nearest to `user` among enabled SmartObjects offering `activity`
+    // within `radius` metres of it (0 = any distance). A user holds one slot at a time: a user
+    // that already holds a slot of this activity keeps it (and gets it back), and one holding
+    // another activity's slot gives it up for the new one. nullopt when none is free.
+    std::optional<SmartObjectClaim> reserve_smart_object(scene::Scene& scene, Entity user, std::string_view activity,
+                                                         float radius = 0.0f);
+    // Reserves slot `slot` of `object`; false when it is held by someone else, cooling down,
+    // disabled or out of range.
+    bool reserve_smart_object_slot(scene::Scene& scene, Entity user, Entity object, std::uint32_t slot);
+    // Frees the user's slot (its cooldown starts). False when it held none.
+    bool release_smart_object(scene::Scene& scene, Entity user);
+    // The slot `user` holds, with its current world position.
+    [[nodiscard]] std::optional<SmartObjectClaim> smart_object_reservation(scene::Scene& scene, Entity user) const;
+    // Every slot of `object` (empty when it has no SmartObject component).
+    [[nodiscard]] std::vector<SmartObjectSlot> smart_object_slots(scene::Scene& scene, Entity object) const;
+
     [[nodiscard]] std::optional<TreeDebug> debug(scene::Scene& scene, Entity e) const;
-    // Sight cones and lines to targets.
+    // Sight cones and lines to targets; smart-object slots (green free, red reserved with a line
+    // to the user, grey cooling or disabled).
     void debug_lines(scene::Scene& scene, std::vector<DebugLine>& out) const;
     [[nodiscard]] const AiStats& stats() const noexcept { return stats_; }
 
@@ -369,7 +425,8 @@ private:
     AiStats stats_;
 };
 
-// Registers "BehaviorTree", "Perception" and "Perceptible" (inspector category "AI"). Idempotent.
+// Registers "BehaviorTree", "Perception", "Perceptible" and "SmartObject" (inspector category
+// "AI"). Idempotent.
 void register_components();
 // The AI system bound to a scene (used by scripts); nullptr when none.
 [[nodiscard]] AiSystem* ai_of(scene::Scene& scene);

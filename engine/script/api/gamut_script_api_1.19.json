@@ -12,8 +12,13 @@
     },
     "ai": {
       "available": "function",
+      "object_slots": "function",
       "query": "function",
-      "report_noise": "function"
+      "release_object": "function",
+      "report_noise": "function",
+      "reservation": "function",
+      "reserve_object": "function",
+      "reserve_slot": "function"
     },
     "audio": {
       "acoustics": "function",
@@ -769,8 +774,13 @@
     "accessibility.settings": "() -> {[string]: any}",
     "accessibility.subtitle": "(text: string, seconds: number?, speaker: string?) -> number",
     "ai.available": "() -> boolean",
+    "ai.object_slots": "(object: Entity) -> {{[string]: any}}",
     "ai.query": "(entity: Entity, spec: {[string]: any}) -> (vector?, any)",
+    "ai.release_object": "(entity: Entity) -> boolean",
     "ai.report_noise": "(position: vector, loudness: number?, source: Entity?) -> ()",
+    "ai.reservation": "(entity: Entity) -> {[string]: any}?",
+    "ai.reserve_object": "(entity: Entity, activity: string, radius: number?) -> (vector?, any, number?)",
+    "ai.reserve_slot": "(entity: Entity, object: Entity, slot: number) -> boolean",
     "audio.acoustics": "() -> {[string]: any}?",
     "audio.available": "() -> boolean",
     "audio.define_snapshot": "(name: string, buses: {[string]: {[string]: number}}) -> ()",

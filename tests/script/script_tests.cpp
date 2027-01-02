@@ -2863,6 +2863,38 @@ return {p.x, p.z, q.x, q.y, q.z}
     CHECK((*found)[3].as_float() == doctest::Approx(2.0f));
     CHECK((*found)[4].as_float() == doctest::Approx(3.0f));
 
+    // Smart objects (ADR-2683): reserve, inspect and release a slot from Luau.
+    const Entity chair = s.create("Chair");
+    s.world().get<scene::Transform>(chair)->position = {0, 0, 5};
+    ai::SmartObjectComponent so;
+    so.activity = "sit";
+    so.slots = {{1, 0, 0}};
+    s.world().add<ai::SmartObjectComponent>(chair, so);
+    s.update_transforms();
+    auto seat = host->eval(R"lua(
+local g, o = scene.find("Bogus"), scene.find("Player")
+local chair = scene.find("Chair")
+local p, obj, slot = ai.reserve_object(g, "sit")
+assert(p and obj == chair and slot == 0, "reserved")
+assert(ai.reservation(g).object == chair and ai.reservation(g).slot == 0)
+local none, why = ai.reserve_object(o, "sit")
+assert(none == nil and why == "no free slot", why)
+assert(not ai.reserve_slot(o, chair, 0), "taken")
+local slots = ai.object_slots(chair)
+assert(#slots == 1 and slots[1].state == "reserved" and slots[1].user == g)
+assert(ai.release_object(g) and not ai.release_object(g))
+assert(ai.reservation(g) == nil)
+assert(ai.reserve_slot(o, chair, 0) and not ai.reserve_slot(o, chair, 7))
+assert(#ai.object_slots(g) == 0, "not a smart object")
+return {p.x, p.z}
+)lua", &s);
+    if (!seat.ok()) FAIL_CHECK(seat.error().message);
+    REQUIRE(seat.ok());
+    CHECK((*seat)[0].as_float() == doctest::Approx(1.0f));
+    CHECK((*seat)[1].as_float() == doctest::Approx(5.0f));
+    REQUIRE(brain.smart_object_reservation(s, player));
+    CHECK(brain.smart_object_reservation(s, player)->object == chair);
+
     // Without an AI system the queries are harmless and writes report an error.
     Scene bare;
     const Entity lone = bare.create("Lone");
@@ -2872,6 +2904,7 @@ assert(not ai.available())
 assert(e:bb_get("x") == nil and e:perception() == nil and next(e:blackboard()) == nil)
 ai.report_noise(vector.create(0, 0, 0))
 assert(ai.query(e, {}) == nil)
+assert(ai.reserve_object(e, "sit") == nil and not ai.release_object(e) and ai.reservation(e) == nil)
 return pcall(function() e:bb_set("x", 1) end)
 )lua", &bare);
     REQUIRE(q.ok());

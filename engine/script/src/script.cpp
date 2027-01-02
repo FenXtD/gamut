@@ -379,7 +379,11 @@ void open_gamut_libs(lua_State* L) {
     register_lib(L, "terrain", terrain_fns);
     const luaL_Reg procgen_fns[] = {{"evaluate", procgen_evaluate}, {nullptr, nullptr}};
     register_lib(L, "procgen", procgen_fns);
-    const luaL_Reg ai_fns[] = {{"available", ai_available}, {"report_noise", ai_report_noise}, {"query", ai_query}, {nullptr, nullptr}};
+    const luaL_Reg ai_fns[] = {{"available", ai_available},           {"report_noise", ai_report_noise},
+                               {"query", ai_query},                   {"reserve_object", ai_reserve_object},
+                               {"reserve_slot", ai_reserve_slot},     {"release_object", ai_release_object},
+                               {"reservation", ai_reservation},       {"object_slots", ai_object_slots},
+                               {nullptr, nullptr}};
     register_lib(L, "ai", ai_fns);
     const luaL_Reg sequencer_fns[] = {{"available", sequencer_available}, {nullptr, nullptr}};
     register_lib(L, "sequencer", sequencer_fns);

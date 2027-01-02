@@ -231,8 +231,13 @@ declare accessibility: {
 
 declare ai: {
     available: () -> boolean,
+    object_slots: (object: Entity) -> {{[string]: any}},
     query: (entity: Entity, spec: {[string]: any}) -> (vector?, any),
+    release_object: (entity: Entity) -> boolean,
     report_noise: (position: vector, loudness: number?, source: Entity?) -> (),
+    reservation: (entity: Entity) -> {[string]: any}?,
+    reserve_object: (entity: Entity, activity: string, radius: number?) -> (vector?, any, number?),
+    reserve_slot: (entity: Entity, object: Entity, slot: number) -> boolean,
 }
 
 declare audio: {

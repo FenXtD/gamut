@@ -19,7 +19,7 @@ namespace {
 
 bool needs_key(NodeType t) {
     return t == NodeType::Check || t == NodeType::Guard || t == NodeType::Set || t == NodeType::Clear ||
-           t == NodeType::MoveTo || t == NodeType::RandomPoint || t == NodeType::Query;
+           t == NodeType::MoveTo || t == NodeType::RandomPoint || t == NodeType::Query || t == NodeType::ReserveObject;
 }
 
 std::string value_words(const ai::Value& v) {
@@ -63,6 +63,9 @@ const std::vector<BtNodeInfo>& bt_node_catalog() {
         {NodeType::RandomPoint, "Random Point", "Task", "Picks a random reachable point nearby and stores it."},
         {NodeType::Query, "Find Best Point", "Task",
          "Scores points around a position (distance, line of sight, reachability) and stores the best one."},
+        {NodeType::ReserveObject, "Reserve Smart Object", "Task",
+         "Claims the nearest free slot of a smart object (a chair, a cover spot) and stores where it is."},
+        {NodeType::ReleaseObject, "Release Smart Object", "Task", "Gives the entity's smart-object slot back."},
         {NodeType::Action, "Action", "Task", "Runs a method of the entity's script (or a C++ action) by name."},
         {NodeType::Log, "Log", "Task", "Prints a message to the Console."},
         {NodeType::Succeed, "Succeed", "Task", "Succeeds immediately."},
@@ -97,6 +100,11 @@ Node bt_default_node(NodeType t) {
                          ai::QueryTest{.kind = ai::QueryTestKind::Distance, .from = "target", .max = 20.0f},
                          ai::QueryTest{.kind = ai::QueryTestKind::Distance, .prefer = ai::QueryPrefer::Near}};
         break;
+    case NodeType::ReserveObject:
+        n.key = "spot";
+        n.activity = "sit";
+        break;
+    case NodeType::ReleaseObject: n.key = "spot"; break;
     case NodeType::Wait: n.seconds = 1.0f; break;
     case NodeType::Cooldown: n.seconds = 2.0f; break;
     case NodeType::Timeout: n.seconds = 5.0f; break;
@@ -128,6 +136,9 @@ std::string bt_node_summary(const Node& n) {
     case NodeType::MoveTo: return "to " + n.key;
     case NodeType::RandomPoint: return std::format("{} within {:g} m", n.key, n.radius);
     case NodeType::Query: return n.key + " = " + ai::query_summary(n.query);
+    case NodeType::ReserveObject:
+        return n.radius > 0 ? std::format("{} = {} within {:g} m", n.key, n.activity, n.radius) : n.key + " = " + n.activity;
+    case NodeType::ReleaseObject: return n.key.empty() ? "release" : "release " + n.key;
     case NodeType::Action: return n.action;
     case NodeType::Log: return "\"" + n.action + "\"";
     default: return {};
@@ -415,6 +426,7 @@ std::string BehaviorTreeDocument::node_problem(int node) const {
     }
     if (needs_key(n.type) && n.key.empty()) return "needs a blackboard key";
     if (n.type == NodeType::Action && n.action.empty()) return "needs an action name";
+    if (n.type == NodeType::ReserveObject && n.activity.empty()) return "needs an activity";
     if (n.type == NodeType::Set && std::holds_alternative<std::monostate>(n.value)) return "needs a value to write";
     if (n.type == NodeType::Parallel && n.threshold > n.children.size())
         return std::format("needs {} successes but has only {} children", n.threshold, n.children.size());

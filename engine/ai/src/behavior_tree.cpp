@@ -151,7 +151,8 @@ constexpr TypeName kTypes[] = {
     {NodeType::Set, "set"},             {NodeType::Clear, "clear"},           {NodeType::MoveTo, "move_to"},
     {NodeType::RandomPoint, "random_point"}, {NodeType::Action, "action"},   {NodeType::Succeed, "succeed"},
     {NodeType::Fail, "fail"},           {NodeType::Log, "log"},             {NodeType::Query, "query"},
-    {NodeType::Utility, "utility"},
+    {NodeType::Utility, "utility"},     {NodeType::ReserveObject, "reserve_object"},
+    {NodeType::ReleaseObject, "release_object"},
 };
 
 struct CurveName {
@@ -284,6 +285,7 @@ struct Parser {
                 // A value means equality, no value means "is set".
                 n.op = v.find("value") ? CompareOp::Equal : CompareOp::IsSet;
             }
+            if (n.type == NodeType::ReserveObject) n.activity = v["activity"].as_string_or("");
             if (n.type == NodeType::Utility) n.momentum = finite_nonneg(v.find("momentum"), 0.1f);
             if (auto u = parse_utility(v, n, path); !u) return std::move(u).error();
             if (n.type == NodeType::Query) {
@@ -295,10 +297,13 @@ struct Parser {
         }
         const NodeType nt = t->type;
         const bool needs_key = nt == NodeType::Check || nt == NodeType::Guard || nt == NodeType::Set || nt == NodeType::Clear ||
-                               nt == NodeType::MoveTo || nt == NodeType::RandomPoint || nt == NodeType::Query;
+                               nt == NodeType::MoveTo || nt == NodeType::RandomPoint || nt == NodeType::Query ||
+                               nt == NodeType::ReserveObject;
         if (needs_key && nodes[index].key.empty()) return make_error(ErrorCode::ParseError, path + ": \"" + std::string(t->name) + "\" needs a \"key\"");
         if (nt == NodeType::Action && nodes[index].action.empty())
             return make_error(ErrorCode::ParseError, path + ": \"action\" needs an \"action\" name");
+        if (nt == NodeType::ReserveObject && nodes[index].activity.empty())
+            return make_error(ErrorCode::ParseError, path + ": \"reserve_object\" needs an \"activity\"");
         if (nt == NodeType::Set && std::holds_alternative<std::monostate>(nodes[index].value))
             return make_error(ErrorCode::ParseError, path + ": \"set\" needs a \"value\" (number, bool, string or [x, y, z])");
 
@@ -505,7 +510,9 @@ Result<json::Value> node_to_json(const std::vector<Node>& nodes, std::uint32_t i
         if (n.acceptance != def.acceptance) o.set("acceptance", n.acceptance);
         if (n.speed != def.speed) o.set("speed", n.speed);
     }
-    if (n.type == NodeType::RandomPoint && n.radius != def.radius) o.set("radius", n.radius);
+    if ((n.type == NodeType::RandomPoint || n.type == NodeType::ReserveObject) && n.radius != def.radius)
+        o.set("radius", n.radius);
+    if (n.type == NodeType::ReserveObject) o.set("activity", n.activity);
     if (n.type == NodeType::Query) query_to_json(n.query, o);
     if (n.type == NodeType::Utility && n.momentum != def.momentum) o.set("momentum", n.momentum);
     if (n.utility_weight != def.utility_weight || !n.considerations.empty()) {

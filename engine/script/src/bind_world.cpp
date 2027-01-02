@@ -666,6 +666,106 @@ int ai_report_noise(lua_State* L) {
 }
 
 
+// ---- smart objects (ADR-2683) ----
+
+namespace {
+void push_claim(lua_State* L, const ai::SmartObjectClaim& c) {
+    lua_createtable(L, 0, 3);
+    push_entity(L, c.object);
+    lua_setfield(L, -2, "object");
+    lua_pushnumber(L, c.slot);
+    lua_setfield(L, -2, "slot");
+    push_vec3(L, c.position);
+    lua_setfield(L, -2, "position");
+}
+} // namespace
+
+// ai.reserve_object(entity, activity, radius = 0) -> position, object, slot | nil, reason.
+// Reserves the nearest free SmartObject slot offering `activity` (0 radius: any distance).
+int ai_reserve_object(lua_State* L) {
+    auto& s = scene_of(L);
+    const Entity e = check_live(L, 1, s);
+    const std::string_view activity = luaL_checkstring(L, 2);
+    const auto radius = static_cast<float>(luaL_optnumber(L, 3, 0.0));
+    auto* a = ai::ai_of(s);
+    if (!a) {
+        lua_pushnil(L);
+        lua_pushstring(L, "AI is not running in this scene");
+        return 2;
+    }
+    const auto c = a->reserve_smart_object(s, e, activity, radius);
+    if (!c) {
+        lua_pushnil(L);
+        lua_pushstring(L, "no free slot");
+        return 2;
+    }
+    push_vec3(L, c->position);
+    push_entity(L, c->object);
+    lua_pushnumber(L, c->slot);
+    return 3;
+}
+
+// ai.reserve_slot(entity, object, slot) -> boolean. Reserves one slot (0-based) of an object.
+int ai_reserve_slot(lua_State* L) {
+    auto& s = scene_of(L);
+    const Entity e = check_live(L, 1, s);
+    const Entity o = check_live(L, 2, s);
+    const double slot = luaL_checknumber(L, 3);
+    auto* a = ai::ai_of(s);
+    const bool ok = a && slot >= 0 && slot < static_cast<double>(ai::kMaxSmartObjectSlots) &&
+                    a->reserve_smart_object_slot(s, e, o, static_cast<std::uint32_t>(slot));
+    lua_pushboolean(L, ok);
+    return 1;
+}
+
+// ai.release_object(entity) -> boolean: frees the entity's slot (false when it held none).
+int ai_release_object(lua_State* L) {
+    auto& s = scene_of(L);
+    const Entity e = check_live(L, 1, s);
+    auto* a = ai::ai_of(s);
+    lua_pushboolean(L, a && a->release_smart_object(s, e));
+    return 1;
+}
+
+// ai.reservation(entity) -> {object, slot, position} | nil
+int ai_reservation(lua_State* L) {
+    auto& s = scene_of(L);
+    const Entity e = check_live(L, 1, s);
+    auto* a = ai::ai_of(s);
+    const auto c = a ? a->smart_object_reservation(s, e) : std::nullopt;
+    if (!c) {
+        lua_pushnil(L);
+        return 1;
+    }
+    push_claim(L, *c);
+    return 1;
+}
+
+// ai.object_slots(object) -> {{position, state, user?, cooldown}, ...} (empty without SmartObject)
+int ai_object_slots(lua_State* L) {
+    auto& s = scene_of(L);
+    const Entity o = check_live(L, 1, s);
+    auto* a = ai::ai_of(s);
+    const auto slots = a ? a->smart_object_slots(s, o) : std::vector<ai::SmartObjectSlot>{};
+    lua_createtable(L, static_cast<int>(slots.size()), 0);
+    for (std::size_t i = 0; i < slots.size(); ++i) {
+        lua_createtable(L, 0, 4);
+        push_vec3(L, slots[i].position);
+        lua_setfield(L, -2, "position");
+        lua_pushstring(L, std::string(ai::slot_state_name(slots[i].state)).c_str());
+        lua_setfield(L, -2, "state");
+        if (!slots[i].user.is_null()) {
+            push_entity(L, slots[i].user);
+            lua_setfield(L, -2, "user");
+        }
+        lua_pushnumber(L, slots[i].cooldown_left);
+        lua_setfield(L, -2, "cooldown");
+        lua_rawseti(L, -2, static_cast<int>(i + 1));
+    }
+    return 1;
+}
+
+
 // ai.query(entity, spec) -> point, score | nil, reason. Runs an environment query (ADR-0460) for
 // the entity now. `spec` is the `query` node's fields as a table; `around` and each test's `from`
 // may be "self", a blackboard key, a vector or an entity.

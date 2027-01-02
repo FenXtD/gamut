@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- AI: smart objects. A `SmartObject` component marks a bench, cover spot or workbench with slots; `reserve_object` and `release_object` tree nodes, `ai.reserve_object` and friends in Luau and `AiSystem::reserve_smart_object` in C++ give each slot to one agent at a time, with cooldowns, reservation time limits, Studio palette entries and debug rings (ADR-2683).
 - Studio: Mesh Surface nodes now work in the Graph Editor's Generate preview and in ProceduralGraph components in edit mode, and Generate reads Procedural Volumes (ADR-2682).
 - Procedural graphs fill and filter by volumes: Volume Sampler places points on a world-aligned 3D grid inside a box or sphere, Inside Volume splits points by a rotated or stretched box or ellipsoid, and a Procedural Volume component marks an entity as a volume that graphs rebuild around when it moves (ADR-2681).
 - Procedural graphs: editing or moving a spline or mesh rebuilds only the ProceduralGraph components whose graphs name that entity, not every graph that reads any spline or mesh; `graph::procedural_graph_spline_names`, `procedural_graph_mesh_names` and name-filtered `procgen::scene_spline_revision` and `scene_mesh_revision` expose the same test to callers (ADR-2680).

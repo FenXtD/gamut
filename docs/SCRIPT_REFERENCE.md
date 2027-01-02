@@ -498,6 +498,11 @@ The navmesh is built on first use from static colliders and terrain.
 - `ai.available() -> boolean`: behaviour trees and perception run in this scene.
 - `ai.report_noise(position, loudness = 0, source?)`: a noise agents with hearing can perceive.
 - `ai.query(entity, spec) -> point, score | nil, reason`: runs an environment query now (`spec` holds a `query` node's fields).
+- `ai.reserve_object(entity, activity, radius = 0) -> position, object, slot | nil, reason`: reserves the nearest free `SmartObject` slot offering `activity` (0 radius: any distance); an entity holds one slot at a time (ADR-2683).
+- `ai.reserve_slot(entity, object, slot) -> boolean`: reserves slot `slot` (0-based) of `object`.
+- `ai.release_object(entity) -> boolean`: frees the entity's slot (its cooldown starts); false when it held none.
+- `ai.reservation(entity) -> {object, slot, position}?`: the slot the entity holds.
+- `ai.object_slots(object) -> {{position, state, user?, cooldown}}`: every slot of a smart object; `state` is `free`, `reserved`, `cooling` or `disabled`.
 
 ## terrain
 

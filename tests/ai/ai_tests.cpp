@@ -14,6 +14,7 @@
 #include <doctest.h>
 
 #include <cmath>
+#include <limits>
 #include <algorithm>
 #include <map>
 #include <numbers>
@@ -405,7 +406,7 @@ TEST_CASE("ai: BehaviorTree components load trees through the loader, reload and
     CHECK_FALSE(ai.debug(s, a));
 
     // Components are reflected for scenes and the inspector.
-    for (const char* n : {"BehaviorTree", "Perception", "Perceptible"}) CHECK(scene::find_schema(n));
+    for (const char* n : {"BehaviorTree", "Perception", "Perceptible", "SmartObject"}) CHECK(scene::find_schema(n));
     CHECK(scene::find_schema("Perception")->field("fov")->hint == "degrees");
 }
 
@@ -1518,4 +1519,188 @@ TEST_CASE("ai: perception shares a parallel batch with animation pose evaluation
     // The clips moved the hips and the guards saw someone.
     CHECK(serial.hips[0] > 0.5f);
     CHECK(std::count(serial.targets.begin(), serial.targets.end(), scene::Entity{}.bits()) == 0);
+}
+
+// ---- smart objects (ADR-2683) ----
+
+namespace {
+Entity smart_object(Scene& s, math::Vec3 p, std::string activity, std::vector<math::Vec3> slots = {}) {
+    const Entity e = actor(s, p, "Bench");
+    SmartObjectComponent so;
+    so.activity = std::move(activity);
+    so.slots = std::move(slots);
+    s.world().add<SmartObjectComponent>(e, so);
+    return e;
+}
+} // namespace
+
+TEST_CASE("ai: smart-object slots are reserved nearest first, one user each (ADR-2683)") {
+    Scene s;
+    AiSystem ai;
+    const Entity bench = smart_object(s, {10, 0, 0}, "sit", {{-1, 0, 0}, {1, 0, 0}});
+    const Entity far_chair = smart_object(s, {30, 0, 0}, "sit");
+    (void)smart_object(s, {0, 0, 0}, "cover"); // another activity is never picked
+    const Entity a = actor(s, {0, 0, 0}, "A"), b = actor(s, {0, 0, 0}, "B"), c = actor(s, {0, 0, 0}, "C"),
+                 d = actor(s, {0, 0, 0}, "D");
+
+    auto ra = ai.reserve_smart_object(s, a, "sit");
+    REQUIRE(ra);
+    CHECK(ra->object == bench);
+    CHECK(ra->slot == 0);
+    CHECK(ra->position.x == doctest::Approx(9.0f));
+    // Reserving again keeps the same slot instead of taking a second one.
+    auto again = ai.reserve_smart_object(s, a, "sit");
+    REQUIRE(again);
+    CHECK(again->slot == 0);
+    auto rb = ai.reserve_smart_object(s, b, "sit");
+    REQUIRE(rb);
+    CHECK(rb->object == bench);
+    CHECK(rb->slot == 1);
+    // The bench is full: C gets the far chair, unless it only looks within 20 m.
+    CHECK_FALSE(ai.reserve_smart_object(s, c, "sit", 20.0f));
+    auto rc = ai.reserve_smart_object(s, c, "sit");
+    REQUIRE(rc);
+    CHECK(rc->object == far_chair);
+    CHECK_FALSE(ai.reserve_smart_object(s, d, "sit"));
+    CHECK_FALSE(ai.reserve_smart_object(s, d, ""));
+    CHECK_FALSE(ai.reserve_smart_object_slot(s, d, bench, 1)); // held by B
+    CHECK_FALSE(ai.reserve_smart_object_slot(s, d, bench, 2)); // no such slot
+
+    const auto slots = ai.smart_object_slots(s, bench);
+    REQUIRE(slots.size() == 2);
+    CHECK(slots[0].state == SlotState::Reserved);
+    CHECK(slots[0].user == a);
+    CHECK(slots[1].user == b);
+    CHECK(ai.smart_object_reservation(s, b)->slot == 1);
+    CHECK(slot_state_name(SlotState::Cooling) == "cooling");
+
+    // Releasing frees the slot for the next user.
+    CHECK(ai.release_smart_object(s, b));
+    CHECK_FALSE(ai.release_smart_object(s, b));
+    CHECK_FALSE(ai.smart_object_reservation(s, b));
+    CHECK(ai.reserve_smart_object_slot(s, d, bench, 1));
+    CHECK(ai.smart_object_reservation(s, d)->object == bench);
+    ai.update(s, 0.1f);
+    CHECK(ai.stats().reservations == 3);
+}
+
+TEST_CASE("ai: smart-object slots follow the object, cool down, expire and free when users die (ADR-2683)") {
+    Scene s;
+    AiSystem ai;
+    const Entity chair = smart_object(s, {5, 0, 0}, "sit");
+    auto& so = *s.world().get<SmartObjectComponent>(chair);
+    so.cooldown = 1.0f;
+    so.reservation_time = 3.0f;
+    const Entity a = actor(s, {}, "A"), b = actor(s, {}, "B");
+    REQUIRE(ai.reserve_smart_object(s, a, "sit"));
+
+    // The claim reports where the slot is now.
+    s.world().get<Transform>(chair)->position = {6, 0, 0};
+    CHECK(ai.smart_object_reservation(s, a)->position.x == doctest::Approx(6.0f));
+
+    // Released: cooling for a second, then free.
+    CHECK(ai.release_smart_object(s, a));
+    CHECK(ai.smart_object_slots(s, chair)[0].state == SlotState::Cooling);
+    CHECK_FALSE(ai.reserve_smart_object(s, b, "sit"));
+    ai.update(s, 0.6f);
+    CHECK_FALSE(ai.reserve_smart_object(s, b, "sit"));
+    ai.update(s, 0.6f);
+    REQUIRE(ai.reserve_smart_object(s, b, "sit"));
+
+    // Held longer than reservation_time: it expires (and cools down).
+    ai.update(s, 2.0f);
+    CHECK(ai.smart_object_reservation(s, b));
+    ai.update(s, 1.1f);
+    CHECK_FALSE(ai.smart_object_reservation(s, b));
+    CHECK(ai.smart_object_slots(s, chair)[0].state == SlotState::Cooling);
+    ai.update(s, 1.1f);
+    CHECK(ai.smart_object_slots(s, chair)[0].state == SlotState::Free);
+
+    // A user that dies gives its slot back; disabling the object ends reservations.
+    so.cooldown = 0.0f;
+    so.reservation_time = 0.0f;
+    REQUIRE(ai.reserve_smart_object(s, a, "sit"));
+    s.destroy(a);
+    ai.update(s, 0.1f);
+    CHECK(ai.smart_object_slots(s, chair)[0].state == SlotState::Free);
+    REQUIRE(ai.reserve_smart_object(s, b, "sit"));
+    so.enabled = false;
+    ai.update(s, 0.1f);
+    CHECK_FALSE(ai.smart_object_reservation(s, b));
+    CHECK(ai.smart_object_slots(s, chair)[0].state == SlotState::Disabled);
+    CHECK_FALSE(ai.reserve_smart_object(s, b, "sit"));
+    so.enabled = true;
+    REQUIRE(ai.reserve_smart_object(s, b, "sit"));
+    s.destroy(chair);
+    ai.update(s, 0.1f);
+    CHECK_FALSE(ai.smart_object_reservation(s, b));
+    CHECK(ai.smart_object_slots(s, chair).empty());
+    CHECK(ai.stats().reservations == 0);
+}
+
+TEST_CASE("ai: reserving another activity gives up the old slot (ADR-2683)") {
+    Scene s;
+    AiSystem ai;
+    const Entity chair = smart_object(s, {2, 0, 0}, "sit");
+    const Entity bench = smart_object(s, {4, 0, 0}, "work");
+    const Entity a = actor(s, {}, "A"), b = actor(s, {}, "B");
+    REQUIRE(ai.reserve_smart_object(s, a, "sit"));
+    REQUIRE(ai.reserve_smart_object(s, a, "work"));
+    CHECK(ai.smart_object_reservation(s, a)->object == bench);
+    auto rb = ai.reserve_smart_object(s, b, "sit");
+    REQUIRE(rb);
+    CHECK(rb->object == chair);
+    // An object is not its own user; non-finite slot positions are skipped.
+    CHECK_FALSE(ai.reserve_smart_object_slot(s, chair, chair, 0));
+    s.world().get<SmartObjectComponent>(bench)->slots = {{std::numeric_limits<float>::quiet_NaN(), 0, 0}};
+    ai.update(s, 0.1f);
+    CHECK_FALSE(ai.smart_object_reservation(s, a)); // the claim has no valid position now
+}
+
+TEST_CASE("ai: reserve_object and release_object nodes drive a sit-down behaviour (ADR-2683)") {
+    Scene s;
+    AiSystem ai;
+    const Entity bench = smart_object(s, {3, 0, 0}, "sit", {{0, 0, -1}, {0, 0, 1}});
+    const auto t = tree(R"({"root": {"type": "sequence", "children": [
+        {"type": "reserve_object", "activity": "sit", "key": "seat", "radius": 10},
+        {"type": "move_to", "key": "seat", "acceptance": 0.05, "speed": 100},
+        {"type": "wait", "seconds": 0.5},
+        {"type": "release_object", "key": "seat"},
+        {"type": "set", "key": "rested", "value": true}]}})");
+    const Entity a = actor(s, {}, "A"), b = actor(s, {}, "B"), c = actor(s, {}, "C");
+    for (Entity e : {a, b, c}) ai.set_tree(s, e, t);
+    ai.update(s, 0.1f);
+    // Two of the three got a seat (each a different slot); the third found both taken.
+    std::vector<Entity> seated, standing;
+    for (Entity e : {a, b, c}) (ai.blackboard(s, e)->find("seat_object") ? seated : standing).push_back(e);
+    REQUIRE(seated.size() == 2);
+    REQUIRE(standing.size() == 1);
+    CHECK(std::get<Entity>(*ai.blackboard(s, seated[0])->find("seat_object")) == bench);
+    CHECK(std::get<double>(*ai.blackboard(s, seated[0])->find("seat_slot")) !=
+          std::get<double>(*ai.blackboard(s, seated[1])->find("seat_slot")));
+    CHECK(ai.debug(s, standing[0])->last_root == NodeStatus::Failure);
+    CHECK(ai.stats().reservations == 2);
+    for (int i = 0; i < 10; ++i) ai.update(s, 0.1f);
+    // The first two sat, rested and stood up; the third then got a seat.
+    for (Entity e : seated) {
+        CHECK(ai.blackboard(s, e)->find("rested"));
+        const math::Vec3 p = s.world().get<Transform>(e)->position;
+        CHECK(std::fabs(p.x - 3.0f) < 0.1f);
+        CHECK(std::fabs(std::fabs(p.z) - 1.0f) < 0.1f);
+    }
+    CHECK(ai.blackboard(s, standing[0])->find("seat_object"));
+
+    // Parse errors and round-trip.
+    CHECK_FALSE(BehaviorTree::parse(R"({"root": {"type": "reserve_object", "key": "k"}})").ok());
+    CHECK_FALSE(BehaviorTree::parse(R"({"root": {"type": "reserve_object", "activity": "sit"}})").ok());
+    auto j = tree_to_json(t->nodes(), t->defaults());
+    REQUIRE(j.ok());
+    auto back = BehaviorTree::parse(json::stringify(*j), "again");
+    REQUIRE(back.ok());
+    CHECK((*back)->nodes()[1].activity == "sit");
+    CHECK((*back)->nodes()[1].radius == 10.0f);
+    CHECK((*back)->nodes()[4].key == "seat");
+    const auto dbg = ai.debug(s, a);
+    REQUIRE(dbg);
+    CHECK(dbg->nodes[1].label == "reserve_object sit");
 }

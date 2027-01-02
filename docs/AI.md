@@ -14,6 +14,7 @@ clients all run an `AiSystem` after navigation.
 | `BehaviorTree` | `tree` (asset path, e.g. `ai/guard.vbt`), `tick_interval` (s, 0 = every frame), `enabled` | Runs a tree on the entity |
 | `Perception` | `sight_range`, `fov` (full cone around +Z), `eye_height`, `hearing_range`, `memory`, `target_mask`, `occlusion_mask`, `line_of_sight`, `target_key` | Sees and hears |
 | `Perceptible` | `team` (bits), `height` (aim point), `enabled` | Can be noticed |
+| `SmartObject` | `activity`, `slots` (local positions), `cooldown`, `reservation_time`, `enabled` | A chair, cover spot or workbench agents reserve a slot of (see Smart objects) |
 | `SimulationLod` | `bias` (m), `always_full` | Far agents tick on fewer frames with the summed delta (see below) |
 
 ### Simulation LOD
@@ -51,6 +52,8 @@ debugger. Children go in `children` (composites) or `child` (decorators).
 | `move_to` | `key` (vector or entity), `acceptance`, `speed` | Paths with the NavAgent (re-paths when an entity target moves); entities without one move straight at `speed` |
 | `random_point` | `key`, `radius` | Writes a random navmesh point near the entity |
 | `query` | `key`, `generator`, `around`, `radius`, `rings`, `per_ring`, `spacing`, `eye_height`, `project`, `per_tick`, `restart_distance`, `tests` | Environment query: writes the best-scoring point to `key` and its score to `<key>_score` (see below) |
+| `reserve_object` | `activity`, `key`, `radius` (default 8, 0 = any distance) | Reserves the nearest free `SmartObject` slot offering `activity`: writes its position to `key`, the object to `<key>_object` and the slot index to `<key>_slot`; fails when none is free |
+| `release_object` | `key` (optional) | Frees the entity's slot and clears `key`, `<key>_object` and `<key>_slot`; always succeeds |
 | `action` | `action` | Calls a C++ action registered with `AiSystem::register_action`, else the entity script's method of that name (see Scripting) |
 | `succeed`, `fail`, `log` | `message` (log) | |
 
@@ -99,6 +102,38 @@ and before `animation.update`, so it sees positions before this frame's poses, r
 navigation steps are applied (one frame earlier than the trees, which still run in `ai.update`).
 The trees run alone: their leaves set navigation goals, move entities and call Luau tasks.
 
+## Smart objects
+
+A `SmartObject` marks something agents use: a bench to `sit` on, a `cover` spot, a `workbench`.
+Each entry of `slots` is one user's spot in the object's space (no entries: one slot at the
+origin, at most 64). Before walking over, an agent reserves a slot, so two guards never head for
+the same chair:
+
+```json
+{"type": "sequence", "children": [
+  {"type": "reserve_object", "activity": "sit", "key": "seat", "radius": 20},
+  {"type": "move_to", "key": "seat"},
+  {"type": "wait", "seconds": 10},
+  {"type": "release_object", "key": "seat"}]}
+```
+
+- An agent holds one slot at a time. Reserving the same activity again returns the slot it
+  already has; reserving another activity gives the old slot up.
+- The nearest free slot wins (straight-line distance from the agent). Slots follow the object
+  when it moves: `AiSystem::smart_object_reservation` reports the current position.
+- A slot frees when its user releases it, is destroyed, or has held it for `reservation_time`
+  seconds (0 = no limit, so an agent whose tree is interrupted before `release_object` keeps
+  it until it dies; set a limit for long-lived agents). Disabling or removing the component or
+  destroying the object ends every reservation on it.
+- A freed slot stays unavailable for `cooldown` seconds, so the same bench is not reused at once.
+
+C++: `AiSystem::reserve_smart_object(scene, user, activity, radius)`,
+`reserve_smart_object_slot`, `release_smart_object`, `smart_object_reservation` and
+`smart_object_slots` (state `free`, `reserved`, `cooling` or `disabled`, the user and the cooldown
+left). `AiStats::reservations` counts held slots. The AI debug overlay draws a ring per slot:
+green free, red reserved with a line to its user, grey cooling down or disabled. Reservations
+live in the `AiSystem`; they are not saved with the game and end when the system changes scene.
+
 ## Editing trees in Studio
 
 Double-click a `.vbt` in Assets (or Assets > New Behaviour Tree) to open the Behaviour Tree Editor.
@@ -133,6 +168,11 @@ Luau scripts reach the AI of their scene:
 | `entity:perception()` | `{target, visible, last_position, since_seen, seen = {...}, heard, noise_position, since_heard}` or nil |
 | `ai.available()` | Whether an `AiSystem` runs in this scene |
 | `ai.report_noise(position, loudness?, source?)` | Same as `AiSystem::report_noise` |
+| `ai.reserve_object(entity, activity, radius?)` | Reserves the nearest free smart-object slot: `position, object, slot` or `nil, reason` |
+| `ai.reserve_slot(entity, object, slot)` | Reserves one slot (0-based); false when it is not free |
+| `ai.release_object(entity)` | Frees the entity's slot; false when it held none |
+| `ai.reservation(entity)` | `{object, slot, position}` or nil |
+| `ai.object_slots(object)` | `{{position, state, user?, cooldown}, ...}` |
 
 Script tasks: an `action` leaf whose name has no registered C++ action calls
 `self:<action>(dt, first)` on the entity's script. Return `"running"`, `"success"` or

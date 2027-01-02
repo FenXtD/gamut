@@ -2938,4 +2938,16 @@ TEST_CASE("behaviour tree document: structural edits keep pre-order, undo restor
     const ai::Node q = editor::bt_default_node(NodeType::Query);
     CHECK(q.key == "cover");
     CHECK(editor::bt_node_summary(q) == "cover = ring 8 m around self, hidden from target, distance to target, near self");
+    // Smart-object nodes (ADR-2683): a sit-down reservation and its release; no activity is a problem.
+    ai::Node reserve = editor::bt_default_node(NodeType::ReserveObject);
+    CHECK(editor::bt_node_summary(reserve) == "spot = sit within 8 m");
+    CHECK(editor::bt_node_summary(editor::bt_default_node(NodeType::ReleaseObject)) == "release spot");
+    editor::BehaviorTreeDocument so;
+    auto node = so.add_child(0, NodeType::ReserveObject);
+    REQUIRE(node.ok());
+    CHECK(so.validate().empty());
+    so.begin_edit("Activity");
+    so.mutable_node(*node).activity.clear();
+    so.end_edit();
+    CHECK(so.node_problem(*node) == "needs an activity");
 }
