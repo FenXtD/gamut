@@ -619,3 +619,86 @@ TEST_CASE("pcg: Procedural Volume components feed Volume Sampler, save with the 
     s.world().add<scene::TransientComponent>(ghost);
     CHECK_FALSE(lookup("Ghost", out));
 }
+
+TEST_CASE("pcg: rebuilds spread over updates within a budget, fairly, and wait for a surface to settle (ADR-2687)") {
+    graph::ScriptGraph g = graph::starter_procedural_graph();
+    float ground = 0.0f;
+    std::uint64_t revision = 1;
+    double clock = 0.0;
+    procgen::ProceduralGraphSettings settings;
+    settings.loader = [&](std::string_view) -> Result<std::string> { return graph::serialize_graph(g); };
+    settings.surface = [&](scene::Scene&) -> graph::SurfaceSampler {
+        return [&](float, float, graph::SurfaceHit& hit) {
+            hit.height = ground;
+            return true;
+        };
+    };
+    settings.surface_revision = [&](scene::Scene&) { return revision; };
+    settings.rebuild_budget_seconds = 0.5;
+    settings.clock = [&] { return clock += 1.0; }; // every rebuild overruns the budget
+    procgen::ProceduralGraphSystem sys(settings);
+    scene::Scene s;
+    std::vector<Entity> owners;
+    for (const char* name : {"A", "B", "C"}) {
+        const Entity e = s.create(name);
+        s.world().add<procgen::ProceduralGraphComponent>(e).graph = "world/g.vpcg";
+        owners.push_back(e);
+    }
+    // One rebuild per update; the others keep waiting (and are counted).
+    CHECK(sys.update(s) == 1);
+    CHECK(sys.stats().pending == 2);
+    CHECK_FALSE(s.children(owners[0]).empty());
+    CHECK(s.children(owners[1]).empty());
+    // A keeps changing, but B and C have waited longer and go first.
+    s.world().get<procgen::ProceduralGraphComponent>(owners[0])->seed = 1;
+    CHECK(sys.update(s) == 1);
+    CHECK_FALSE(s.children(owners[1]).empty());
+    s.world().get<procgen::ProceduralGraphComponent>(owners[0])->seed = 2;
+    CHECK(sys.update(s) == 1);
+    CHECK_FALSE(s.children(owners[2]).empty());
+    CHECK(sys.stats().pending == 1);
+    CHECK(sys.update(s) == 1); // A, with seed 2
+    CHECK(sys.stats().pending == 0);
+    CHECK(sys.update(s) == 0);
+
+    // No budget: everything at once, as before.
+    procgen::ProceduralGraphSettings all = settings;
+    all.rebuild_budget_seconds = 0;
+    procgen::ProceduralGraphSystem unlimited(all);
+    scene::Scene t;
+    for (int i = 0; i < 4; ++i)
+        t.world().add<procgen::ProceduralGraphComponent>(t.create("G")).graph = "world/g.vpcg";
+    CHECK(unlimited.update(t) == 4);
+    CHECK(unlimited.stats().pending == 0);
+
+    // Settling: while the ground changes every update, projecting components keep their old
+    // points; a flat one still follows its own edits; after 3 still updates they rebuild once.
+    procgen::ProceduralGraphSettings settle = all;
+    settle.surface_settle_updates = 3;
+    procgen::ProceduralGraphSystem sculpt(settle);
+    scene::Scene u;
+    const Entity hill = u.create("Hill");
+    u.world().add<procgen::ProceduralGraphComponent>(hill).graph = "world/g.vpcg";
+    const Entity flat = u.create("Flat");
+    auto& fc = u.world().add<procgen::ProceduralGraphComponent>(flat);
+    fc.graph = "world/g.vpcg";
+    fc.project = false;
+    CHECK(sculpt.update(u) == 2); // the first update builds at once
+    const auto height = [&] { return u.world_matrix(u.children(hill).front()).transform_point({}).y; };
+    CHECK(height() == doctest::Approx(0.0f));
+    for (int stroke = 1; stroke <= 5; ++stroke) {
+        ground = static_cast<float>(stroke);
+        ++revision;
+        u.world().get<procgen::ProceduralGraphComponent>(flat)->seed = static_cast<std::uint32_t>(stroke);
+        CHECK(sculpt.update(u) == 1); // the flat component only
+        CHECK(sculpt.stats().pending == 1);
+        CHECK(height() == doctest::Approx(0.0f));
+    }
+    CHECK(sculpt.update(u) == 0); // held still for 1 update
+    CHECK(sculpt.update(u) == 0); // 2
+    CHECK(sculpt.stats().pending == 1);
+    CHECK(sculpt.update(u) == 1); // 3: rebuilt on the final ground
+    CHECK(sculpt.stats().pending == 0);
+    CHECK(height() == doctest::Approx(5.0f));
+    CHECK(sculpt.update(u) == 0);
+}

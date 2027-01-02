@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <format>
 #include <map>
@@ -382,13 +383,41 @@ std::uint32_t ProceduralGraphSystem::update(scene::Scene& scene) {
         }
         return h;
     };
-    std::vector<Entity> stale;
+    ++updates_;
+    if (last_surface_ && *last_surface_ != surface) surface_changed_ = updates_;
+    last_surface_ = surface;
+    // A surface still being edited: projecting components keep their points until it settles.
+    const bool settling = settings_.surface_settle_updates > 0 && surface_changed_ != 0 &&
+                          updates_ - surface_changed_ < settings_.surface_settle_updates;
+    std::vector<std::pair<std::uint64_t, Entity>> stale; // (first stale update, entity)
+    std::unordered_map<std::uint64_t, std::uint64_t> since;
     w.each<ProceduralGraphComponent>([&](Entity e, ProceduralGraphComponent& c) {
-        if (c.built != settings_hash(c, revision_, surface, splines_for(c))) stale.push_back(e);
+        if (c.built == settings_hash(c, revision_, surface, splines_for(c))) return;
+        const auto it = stale_since_.find(e.bits());
+        const std::uint64_t first = it == stale_since_.end() ? updates_ : it->second;
+        since.emplace(e.bits(), first);
+        if (settling && c.project && c.enabled)
+            ++stats_.pending;
+        else
+            stale.emplace_back(first, e);
     });
+    stale_since_ = std::move(since);
     if (stale.empty()) return 0;
+    // Longest-waiting first, so a component that goes stale every update cannot starve the rest.
+    std::stable_sort(stale.begin(), stale.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
     GAMUT_PROFILE_SCOPE("procgen.graphs");
-    for (const Entity owner : stale) {
+    const auto now = [this] {
+        if (settings_.clock) return settings_.clock();
+        return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    };
+    const double started = settings_.rebuild_budget_seconds > 0 ? now() : 0.0;
+    for (std::size_t i = 0; i < stale.size(); ++i) {
+        const Entity owner = stale[i].second;
+        if (i > 0 && settings_.rebuild_budget_seconds > 0 && now() - started >= settings_.rebuild_budget_seconds) {
+            stats_.pending += static_cast<std::uint32_t>(stale.size() - i);
+            break;
+        }
+        stale_since_.erase(owner.bits());
         for (const Entity child : scene.children(owner))
             if (w.get<scene::TransientComponent>(child)) scene.destroy(child);
         auto* found = w.get<ProceduralGraphComponent>(owner);

@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Procedural graph rebuilds can be spread over updates within a time budget, and projecting graphs wait for a sculpted terrain to settle; Studio uses 8 ms and 8 frames so sculpting under large graphs stays interactive (ADR-2687).
 - AI: `gamut_bench_ai` measures perception, behaviour trees, time-sliced cover queries and smart objects for 500 agents; time-sliced queries in trees are about 3.7 times cheaper (9.2 -> 2.5 ms for 500 agents) because tree nodes now check the navmesh is current once per update (ADR-2684).
 - `.vpcg` procedural graphs are their own asset kind: Studio filters them and accepts them dropped on a Procedural Graph component, `gamut validate` and export reject graphs that do not parse or have errors, and editing one rebuilds its points without a restart (ADR-2686).
 - AI: smart objects. A `SmartObject` component marks a bench, cover spot or workbench with slots; `reserve_object` and `release_object` tree nodes, `ai.reserve_object` and friends in Luau and `AiSystem::reserve_smart_object` in C++ give each slot to one agent at a time, with cooldowns, reservation time limits, Studio palette entries and debug rings (ADR-2683).

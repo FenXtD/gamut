@@ -1160,6 +1160,10 @@ procgen::ProceduralGraphSettings Editor::procedural_graph_settings() const {
     };
     // Mesh Surface nodes scatter over a static MeshRenderer's CPU geometry, as in the player
     // (ADR-2519); without it Studio reported "no meshes" for graphs that work in a build (ADR-2682).
+    // Sculpting under large graphs stays interactive: rebuilds take at most about 8 ms a frame,
+    // and projecting components wait until the terrain has held still for 8 frames (ADR-2687).
+    ps.rebuild_budget_seconds = 0.008;
+    ps.surface_settle_updates = 8;
     ps.mesh_data = [this](scene::Scene& target, scene::Entity e, graph::ProceduralMesh& local) {
         auto mesh = runtime::static_mesh_data(target, e, db_.get());
         if (!mesh) return false;

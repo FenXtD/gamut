@@ -22,6 +22,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <span>
 #include <unordered_map>
 #include <string>
@@ -74,6 +75,7 @@ struct ProceduralGraphStats {
     std::uint32_t points{0};     // points spawned (last update)
     std::uint32_t failed{0};     // components whose graph did not load or evaluate (last update)
     std::uint32_t unresolved{0}; // points whose asset did not resolve (last update)
+    std::uint32_t pending{0};    // stale components left for a later update (budget or settling, ADR-2687)
 };
 
 // Project-relative path -> file text (e.g. procedural_graph_directory_loader).
@@ -130,6 +132,16 @@ struct ProceduralGraphSettings {
     std::function<std::uint64_t(scene::Scene& scene)> surface_revision;
     // Mesh geometry for Mesh Surface nodes (ADR-2519); none = those nodes report no meshes.
     MeshDataSource mesh_data;
+    // Spreading rebuilds over updates (ADR-2687). After each rebuild, update() stops once this
+    // many seconds have passed since it began, leaving the other stale components (with their
+    // old points) for the next updates, longest-waiting first. At least one is rebuilt per
+    // update. 0: rebuild every stale component at once.
+    double rebuild_budget_seconds{0};
+    // While the surface keeps changing (a terrain being sculpted), projecting components wait
+    // until it has held still for this many updates, then rebuild once. 0: follow every change.
+    std::uint32_t surface_settle_updates{0};
+    // Monotonic seconds for the budget; none = std::chrono::steady_clock.
+    std::function<double()> clock;
 };
 
 class ProceduralGraphSystem {
@@ -159,6 +171,12 @@ private:
     std::unordered_map<std::string, std::shared_ptr<const graph::ScriptGraph>> cache_;
     std::uint64_t revision_{1};
     ProceduralGraphStats stats_;
+    // Budget and settling state (ADR-2687): updates run, the update each stale component was
+    // first seen stale in (by entity bits), and the surface revision and when it last changed.
+    std::uint64_t updates_{0};
+    std::unordered_map<std::uint64_t, std::uint64_t> stale_since_;
+    std::optional<std::uint64_t> last_surface_;
+    std::uint64_t surface_changed_{0};
 };
 
 // Registers ProceduralGraphComponent and ProceduralVolumeComponent with the scene reflection (register_components calls
