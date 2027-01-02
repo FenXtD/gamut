@@ -347,8 +347,18 @@ const char* signal_name(int sig) {
 }
 
 #if defined(_WIN32)
+void request_minidump(EXCEPTION_POINTERS* ep, DWORD code);
+
+// The CRT runs a signal() handler for SIGSEGV, SIGFPE and SIGILL from its own exception filter
+// around main, so an access violation on the main thread reaches this handler and never the
+// unhandled-exception filter. The CRT keeps that exception's pointers in _pxcptinfoptrs while
+// the handler runs; passing them on gives the minidump the faulting thread's context and
+// exception record (ADR-2669).
 extern "C" void gamut_fatal_signal(int sig) {
     if (g_in_fatal.exchange(true)) std::_Exit(128 + sig);
+    auto* ep = sig == SIGSEGV || sig == SIGFPE || sig == SIGILL ? static_cast<EXCEPTION_POINTERS*>(_pxcptinfoptrs) : nullptr;
+    constexpr DWORD kFatalAppExit = 0x40000015; // STATUS_FATAL_APP_EXIT, what abort() reports
+    request_minidump(ep, ep && ep->ExceptionRecord ? ep->ExceptionRecord->ExceptionCode : kFatalAppExit);
     void* frames[kMaxFrames];
     const int n = capture_frames(frames, kMaxFrames);
     announce(signal_name(sig), write_fatal(signal_name(sig), 0, false, frames, n));
