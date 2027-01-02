@@ -145,8 +145,14 @@ struct Tracer {
         if (group == kLeft || group == kRight) {
             const float s = group == kLeft ? 1.0f : -1.0f;
             const float near = std::exp(-std::abs(q0.x - hs.part_x) * 1.5f);
-            d = d * (1.0f - near) + (f.left * (1.6f * s) + f.up * -0.4f + f.fwd * (-0.15f)) * near;
+            // Over the forehead the two sides sweep back toward the temples as they part, as a
+            // comb leaves them, instead of sliding down across the forehead (ADR-2667).
+            d = d * (1.0f - near) + (f.left * (1.6f * s) + f.up * (-0.4f + 0.7f * front * brow) + f.fwd * (-0.15f - 1.1f * front)) * near;
         }
+        // Hair in front of the whorl falls forward as well as down; a comb sends it to the sides
+        // and back, so it reaches the temples behind the face rather than in front of it. A fringe
+        // below brings the forward comb back for its roots (ADR-2667).
+        if (const float fw = math::dot(d, f.fwd); fw > 0) d = d - f.fwd * (fw * 0.85f);
         // Slicked back.
         const float sb = std::clamp(hs.sweep_back, 0.0f, 1.0f) * smooth(-0.4f, 0.2f, q0.z);
         d = d * (1.0f - sb) + (f.fwd * -1.5f + f.up * -0.3f) * sb;
@@ -641,6 +647,7 @@ Result<MimicGroom> grow_hairstyle(const anatomy::Body& body, const Hairstyle& hs
         st.tip_color = color(hs.eumelanin * (1.0f - std::clamp(hs.tip_lighten, 0.0f, 0.9f)), ph);
     }
     st.color_variation = 0.12f;
+    st.edge_length = std::max(hs.edge_length, 0.0f);
     st.curl_radius = 0, st.curl_frequency = 0;
     if (curl_r > 0) {
         // Locks spiral at the guide level; clump the strands to their lock early so it reads as a

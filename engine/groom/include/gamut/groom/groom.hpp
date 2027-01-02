@@ -50,6 +50,10 @@ struct Style {
     std::uint32_t max_strands{60000};
     float length{0.07f};           // metres
     float length_variation{0.25f}; // strands are shortened by up to this fraction
+    // ADR-2667: hairline baby hairs. Strands rooted where the surface mask is under 0.75 (a graded
+    // hairline's fringe and the mask's soft edge) are cut toward this length (metres) and thinned,
+    // fully at mask 0 and not at all at 0.75, as the fine short hairs at a real hairline are. 0 = off.
+    float edge_length{0.0f};
     float root_width{0.00009f}, tip_width{0.00003f};
     std::uint32_t segments{12};    // per guide (points = segments + 1), 1..kMaxGuideSegments (128)
     // Render strand segments (ADR-1120): 0 renders strands at the guides' resolution. Strands

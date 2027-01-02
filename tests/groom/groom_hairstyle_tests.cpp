@@ -139,6 +139,23 @@ TEST_CASE("ADR-2665: hairstyle colour follows melanin: warm brown, darker with e
     CHECK(grow(hs, 4.0f).groom.groom.layers[0].style.root_color.x == doctest::Approx(0.2f));
 }
 
+TEST_CASE("ADR-2667: the graded hairline grows short, fine baby hairs instead of full-length strands") {
+    Hairstyle hs = hairstyle_preset("long_straight").value();
+    const auto short_fine = [&](float edge) {
+        hs.edge_length = edge;
+        const Grown g = grow(hs, 20.0f);
+        std::size_t n = 0;
+        for (const Strand& s : g.groom.groom.layers[0].strands) n += s.length < 0.15f && s.width < 0.8f;
+        return std::pair{n, g.groom.groom.layers[0].strands.size()};
+    };
+    const auto [off, total] = short_fine(0.0f);
+    const auto [on, total2] = short_fine(0.02f);
+    MESSAGE("short fine strands: " << off << " of " << total << " without, " << on << " of " << total2 << " with baby hairs");
+    CHECK(off == 0);
+    CHECK(on > total2 / 400);
+    CHECK(on < total2 / 5);
+}
+
 TEST_CASE("ADR-2663: a centre parting keeps its two sides in separate interpolation groups") {
     Hairstyle hs = hairstyle_preset("center_part").value();
     const Grown g = grow(hs, 8.0f);

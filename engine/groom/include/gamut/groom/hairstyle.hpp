@@ -89,6 +89,7 @@ struct Hairstyle {
     float clump{0.35f};
     float sub_clump{0.3f};
     float frizz{0.02f};
+    float edge_length{0.02f}; // hairline baby hairs: length of the strands at the graded edge (ADR-2667)
     // Pigment (ADR-2665): eumelanin (black 8, dark brown 2, brown 1.1, light brown 0.6, blond
     // 0.25, platinum 0.05) and pheomelanin (auburn and red 0.5 .. 2). The fibre colours follow from
     // the melanin absorption (d'Eon 2011, Chiang 2016), which keeps the depth and warmth real hair

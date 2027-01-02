@@ -339,3 +339,8 @@ Dated comparisons against the MIMIC reference sheet (`tools/anatomy/benchmark/re
   All 24 presets after:
   ![the 24 hairstyle presets, melanin colour](images/hair/2027-01-02_hairstyle_gallery_melanin.jpg)
   The old brown (0.03, 0.021, 0.015) turns into an almost grey absorption in the fibre shader, so every style looked ashy and flat; melanin brown absorbs blue about three times more than red, and the hair now has a warm body colour and a gold primary highlight, with black, blond and auburn presets. Still wrong: thin see-through strands at the hairline edge (the graded hairline grows full-length hairs there instead of short baby hairs), the shapes listed above, and curls that read as fuzz more than ringlets.
+- 2027-01-02, ADR-2667: clean hairlines. The veil of thin strands over the forehead and temples came from crown hair combed forward in front of the whorl; it now goes to the sides and back, and the graded edge grows short baby hairs. Before (top) and after (bottom):
+  ![hairline before and after](images/hair/2027-01-02_hairline_before_after.jpg)
+  All 24 presets after:
+  ![the 24 hairstyle presets, clean hairlines](images/hair/2027-01-02_hairstyle_gallery_hairline.jpg)
+  The hair now reads as a dense mass framing the face, and the curly forehead squiggles are gone. Still wrong: the mohawk is one spike rather than a fan, coily hair is a cap, the undercut's top hangs over its sides, the pigtails are frizzy, and the high ponytail's tail is hidden behind the head from the front.

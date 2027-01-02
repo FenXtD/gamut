@@ -532,6 +532,22 @@ Result<void> build_strands(Layer& layer, const Surface& surface) {
         roots.push_back(smp->position);
         s.length = 1.0f - std::clamp(st.length_variation, 0.0f, 0.95f) * rng.uniform();
         s.width = 0.8f + 0.4f * rng.uniform();
+        if (st.edge_length > 0 && !surface.mask.empty()) { // ADR-2667: hairline baby hairs
+            const std::size_t t0 = std::size_t(smp->triangle) * 3;
+            const auto mv = [&](std::size_t k) {
+                const std::uint32_t v = surface.indices[t0 + k];
+                return v < surface.mask.size() ? surface.mask[v] : 1.0f;
+            };
+            const float m = mv(0) * smp->bary.x + mv(1) * smp->bary.y + mv(2) * smp->bary.z;
+            if (m < 0.75f) {
+                float glen = 0;
+                for (std::size_t k = 1; k < g0.size(); ++k) glen += length(g0[k] - g0[k - 1]);
+                const float t = std::clamp(m / 0.75f, 0.0f, 1.0f), keep = t * t;
+                const float edge = std::min(1.0f, st.edge_length * (0.6f + 0.8f * rng.uniform()) / std::max(glen, 1e-4f));
+                s.length = std::min(s.length, edge + (1.0f - edge) * keep);
+                s.width *= 0.55f + 0.45f * t;
+            }
+        }
         s.phase = rng.uniform() * 2.0f * kPi;
         if (st.curl_coherence > 0) { // ADR-2663: the clump's phase, jittered
             std::uint32_t h = s.clump * 0x9E3779B1u + layer.seed * 0x85EBCA77u;
@@ -1236,6 +1252,7 @@ Result<void> validate(const Groom& groom) {
         if (!(s.density >= 0) || !std::isfinite(s.density)) return err(l.name, "density must be zero or positive");
         if (!(s.root_width > 0) || !(s.tip_width > 0)) return err(l.name, "widths must be positive");
         if (!(s.length_variation >= 0 && s.length_variation < 1)) return err(l.name, "length_variation must be 0..1");
+        if (!(s.edge_length >= 0) || !std::isfinite(s.edge_length)) return err(l.name, "edge_length must be zero or positive");
         if (!(s.clump >= 0 && s.clump <= 1)) return err(l.name, "clump must be 0..1");
         if (!(s.sub_clump >= 0 && s.sub_clump <= 1)) return err(l.name, "sub_clump must be 0..1");
         if (!(s.sub_clump_size >= 0) || !std::isfinite(s.sub_clump_size) || !std::isfinite(s.sub_clump_shape))
@@ -1453,6 +1470,7 @@ json::Value to_json(const Groom& groom) {
         st.set("max_strands", s.max_strands);
         st.set("length", s.length);
         st.set("length_variation", s.length_variation);
+        if (s.edge_length > 0) st.set("edge_length", s.edge_length);
         st.set("root_width", s.root_width);
         st.set("tip_width", s.tip_width);
         st.set("segments", s.segments);
@@ -1558,6 +1576,7 @@ Result<Groom> from_json(const json::Value& doc) {
         s.max_strands = static_cast<std::uint32_t>(std::clamp<std::int64_t>(st["max_strands"].as_int(s.max_strands), 0, 4000000));
         s.length = st["length"].as_float(s.length);
         s.length_variation = st["length_variation"].as_float(s.length_variation);
+        s.edge_length = st["edge_length"].as_float(s.edge_length);
         s.root_width = st["root_width"].as_float(s.root_width);
         s.tip_width = st["tip_width"].as_float(s.tip_width);
         s.segments = static_cast<std::uint32_t>(std::clamp<std::int64_t>(st["segments"].as_int(s.segments), 0, 1000));
