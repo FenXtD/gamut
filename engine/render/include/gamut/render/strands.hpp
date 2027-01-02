@@ -5,8 +5,10 @@
 // palette holds the strand points instead of matrices (see engine/render/shaders/strand.vert).
 //
 // Palette layout of one chunk, in vec4s (four per palette matrix): for each of its `strands`
-// strands, `points` points (xyz position, w full width in metres) followed by one colour (linear
-// rgb, w unused). Chunks are consecutive, so a groom of N chunks occupies
+// strands, `points` points (xyz position, w full width in metres) followed by its root colour
+// (linear rgb, w unused) and its appearance (ADR-2624: tip colour, linear rgb; w the exact
+// integer groom::strand_appearance packs: root, middle and tip occlusion at 6 bits each, then a
+// 6-bit random). Chunks are consecutive, so a groom of N chunks occupies
 // N * strand_chunk_matrices(points) matrices and chunk i starts at i * strand_chunk_matrices().
 #pragma once
 #include "gamut/core/math.hpp"
@@ -25,7 +27,7 @@ inline constexpr std::uint32_t kStrandChunkStrands = 64;
 // tight curls: a chunk of 256-point strands is 64 x 257 vec4s, 263 KB of palette).
 inline constexpr std::uint32_t kMinStrandPoints = 2, kMaxStrandPoints = 256;
 
-[[nodiscard]] constexpr std::uint32_t strand_stride(std::uint32_t points) noexcept { return points + 1; }
+[[nodiscard]] constexpr std::uint32_t strand_stride(std::uint32_t points) noexcept { return points + 2; }
 // Palette matrices one chunk of kStrandChunkStrands strands occupies.
 [[nodiscard]] constexpr std::uint32_t strand_chunk_matrices(std::uint32_t points) noexcept {
     return kStrandChunkStrands * strand_stride(points) / 4;
@@ -35,13 +37,28 @@ inline constexpr std::uint32_t kMinStrandPoints = 2, kMaxStrandPoints = 256;
 // two vertices per point and two triangles per segment, with a skin stream (all joint 0) so it
 // draws through the skinned path. Positions encode (strand, point, side); uv x the point count,
 // uv y 0 at the root .. 1 at the tip. Double-sided materials are not needed: ribbons face the viewer.
-[[nodiscard]] MeshData make_strand_chunk_mesh(std::uint32_t points);
+//
+// ADR-2625: with `subdivisions` > 1 (at most kMaxStrandSubdivisions) every segment is drawn as that
+// many pieces: position y is then the fractional point (segment + k / subdivisions), and
+// strand.vert places those vertices on the Catmull-Rom curve through the points, so close-ups show
+// round curls instead of polylines without cooking or simulating more points.
+inline constexpr std::uint32_t kMaxStrandSubdivisions = 4;
+[[nodiscard]] MeshData make_strand_chunk_mesh(std::uint32_t points, std::uint32_t subdivisions = 1);
+// Subdivisions that keep drawn pieces of a strand near `target_pixels` long, for segments
+// `segment_pixels` long on screen (1 when they are already short; at most kMaxStrandSubdivisions).
+[[nodiscard]] std::uint32_t strand_subdivisions(float segment_pixels, float target_pixels = 6.0f) noexcept;
 
 // Writes strands into the palette layout. `positions` holds `points` xyz + width entries per
-// strand and `colors` one linear colour per strand; the last chunk is padded with zero-width
-// strands. Returns the number of chunks written into `out` (resized to chunks * matrices).
+// strand, `colors` one linear root colour per strand and `appearance` (optional, ADR-2624) the
+// per-strand tip colour and packed occlusion; without it strands are one colour and unoccluded.
+// The last chunk is padded with zero-width strands. Returns the number of chunks written into
+// `out` (resized to chunks * matrices).
 std::uint32_t pack_strand_chunks(std::span<const math::Vec4> positions, std::span<const math::Vec3> colors,
-                                 std::uint32_t points, std::vector<math::Mat4>& out);
+                                 std::uint32_t points, std::vector<math::Mat4>& out,
+                                 std::span<const math::Vec4> appearance = {});
+// The appearance record of a strand with no tip colour or occlusion data: tip = root, fully open,
+// random 0 (w = 0x3FFFF << 6).
+[[nodiscard]] math::Vec4 default_strand_appearance(math::Vec3 root) noexcept;
 
 // Strands interpolated from guides on the GPU (ADR-0982, shaders/strand_deform.comp), written
 // into the palette layout above so strand.vert draws them unchanged. `records` (ComputeRead) holds

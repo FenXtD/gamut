@@ -204,14 +204,16 @@ Result<groom::Surface> source_head_surface(assets::AssetDatabase& db, const Uuid
 
 } // namespace
 
-const render::GpuMesh* GroomCache::chunk_mesh(render::GpuContext& ctx, std::uint32_t points) {
-    if (auto it = chunk_meshes_.find(points); it != chunk_meshes_.end()) return &it->second;
-    auto mesh = ctx.create_mesh(render::make_strand_chunk_mesh(points), "groom_strand_chunk");
+const render::GpuMesh* GroomCache::chunk_mesh(render::GpuContext& ctx, std::uint32_t points, std::uint32_t subdivisions) {
+    subdivisions = std::clamp(subdivisions, 1u, render::kMaxStrandSubdivisions);
+    const std::uint32_t key = points | subdivisions << 16;
+    if (auto it = chunk_meshes_.find(key); it != chunk_meshes_.end()) return &it->second;
+    auto mesh = ctx.create_mesh(render::make_strand_chunk_mesh(points, subdivisions), "groom_strand_chunk");
     if (!mesh) {
         GAMUT_LOG_ERROR("runtime", "groom strand chunk mesh: {}", mesh.error().message);
         return nullptr;
     }
-    return &chunk_meshes_.emplace(points, *mesh).first->second;
+    return &chunk_meshes_.emplace(key, *mesh).first->second;
 }
 
 GroomCache::GpuStrands::~GpuStrands() {
@@ -953,6 +955,15 @@ void GroomCache::extract(scene::Scene& scene, GpuAssetCache& assets, render::Sce
                 m.vertex_stage = stage;
                 m.shader_params[0] = {1.0f, pixel, 0.0015f, coverage_floor};
                 const std::uint32_t strands_per = render::kStrandChunkStrands;
+                // ADR-2625: close up, segments longer than ~6 pixels are drawn as Catmull-Rom
+                // pieces, so curls stay round; far away the mesh is the plain one.
+                const auto subdivisions = [&](std::uint32_t points) {
+                    if (dlod.strands < 1.0f || points < 3) return 1u;
+                    const float seg = dl.style.length / static_cast<float>(points - 1);
+                    const std::uint32_t n = render::strand_subdivisions(seg / std::max(dist * pixel, 1e-9f));
+                    stats.groom_subdivided_layers += n > 1 ? 1u : 0u;
+                    return n;
+                };
                 // GPU path (ADR-0982): the compute pass interpolates strands from this frame's
                 // guides into a palette the chunks draw from; only guides go up each frame.
                 if (!d.gpu && !d.gpu_failed && renderer.strand_deform_supported())
@@ -1012,7 +1023,7 @@ void GroomCache::extract(scene::Scene& scene, GpuAssetCache& assets, render::Sce
                         d.skipped = false;
                         ++stats.groom_rebuilt;
                     }
-                    const render::GpuMesh* mesh = chunk_mesh(ctx, dp.points);
+                    const render::GpuMesh* mesh = chunk_mesh(ctx, dp.points, subdivisions(dp.points));
                     if (!mesh) continue;
                     // Per-guide boxes, then per-chunk unions of the guides its strands read.
                     const std::uint32_t per = dp.per_guide;
@@ -1061,7 +1072,7 @@ void GroomCache::extract(scene::Scene& scene, GpuAssetCache& assets, render::Sce
                     if (d.strands.strands > 0) {
                         const std::uint32_t points = d.strands.points_per_strand;
                         d.chunk_count =
-                            render::pack_strand_chunks(d.strands.points, d.strands.colors, points, d.palette);
+                            render::pack_strand_chunks(d.strands.points, d.strands.colors, points, d.palette, d.strands.appearance);
                         d.chunk_bounds.assign(d.chunk_count, Aabb{});
                         for (std::uint32_t k = 0; k < d.chunk_count; ++k) {
                             Aabb& b = d.chunk_bounds[k];
@@ -1085,7 +1096,7 @@ void GroomCache::extract(scene::Scene& scene, GpuAssetCache& assets, render::Sce
                 d.skipped = false;
                 if (d.strands.strands == 0 || d.chunk_count == 0) continue;
                 const std::uint32_t points = d.strands.points_per_strand;
-                const render::GpuMesh* mesh = chunk_mesh(ctx, points);
+                const render::GpuMesh* mesh = chunk_mesh(ctx, points, subdivisions(points));
                 if (!mesh) continue;
                 const std::uint32_t per = render::strand_chunk_matrices(points);
                 for (std::uint32_t k = 0; k < d.chunk_count; ++k) {

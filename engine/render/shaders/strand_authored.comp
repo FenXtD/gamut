@@ -14,10 +14,11 @@
 //   knots    three vec4s per guide knot, guide-major (groom::authored_gpu_knots):
 //            current point xyz and rest arc length; rest-to-current rotation (quaternion xyzw);
 //            rest point xyz
-//   records  three vec4s per strand (groom::pack_gpu_authored): uint guides 0..2 and the first
-//            rest point (vec4 index in records); weights 0..2 and width; linear colour rgb.
+//   records  four vec4s per strand (groom::pack_gpu_authored): uint guides 0..2 and the first
+//            rest point (vec4 index in records); weights 0..2 and width; linear colour rgb;
+//            appearance (ADR-2624: tip colour, packed occlusion and random), copied.
 //            Then the rest points: xyz and arc length from the root
-//   output   the palette: strand s starts at vec4 base + s * (points + 1)
+//   output   the palette: strand s starts at vec4 base + s * (points + 2): points, colour, appearance
 layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 
 #ifdef GAMUT_MSL
@@ -54,15 +55,15 @@ void main() {
     uint s = gl_GlobalInvocationID.x;
     if (s >= u.base.w) return;
     uint pts = u.meta.y;
-    uint o = u.base.x + s * (pts + 1u);
+    uint o = u.base.x + s * (pts + 2u);
     if (s >= u.meta.x) { // padding of the last chunk: zero-width strands
-        for (uint j = 0u; j <= pts; ++j) points[o + j] = vec4(0.0);
+        for (uint j = 0u; j <= pts + 1u; ++j) points[o + j] = vec4(0.0);
         return;
     }
     uint per_guide = u.meta.z, full_pts = u.meta.w, full = full_pts - 1u;
-    uvec4 h0 = floatBitsToUint(records[s * 3u]);
-    vec4 h1 = records[s * 3u + 1u];
-    vec3 color = records[s * 3u + 2u].xyz;
+    uvec4 h0 = floatBitsToUint(records[s * 4u]);
+    vec4 h1 = records[s * 4u + 1u];
+    vec3 color = records[s * 4u + 2u].xyz;
     uint rp = h0.w;
     float fade = u.style2.y > 0.0 ? clamp((u.style2.x - float(s)) / u.style2.y, 0.0, 1.0) : 1.0;
     float wid = h1.w * fade;
@@ -100,4 +101,5 @@ void main() {
         points[o + j] = vec4(p, taper * wid);
     }
     points[o + pts] = vec4(color, 1.0);
+    points[o + pts + 1u] = records[s * 4u + 3u]; // appearance (ADR-2624)
 }

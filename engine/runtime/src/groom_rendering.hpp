@@ -199,7 +199,7 @@ private:
         std::vector<groom::Lod> last_lod;
         std::vector<groom::GroomTier> last_tier;
     };
-    const render::GpuMesh* chunk_mesh(render::GpuContext& ctx, std::uint32_t points);
+    const render::GpuMesh* chunk_mesh(render::GpuContext& ctx, std::uint32_t points, std::uint32_t subdivisions = 1);
     // Creates `ls.gpu` for `layer` (records uploaded); false when buffers cannot be made.
     static bool build_gpu(render::GpuContext& ctx, LayerState& ls, const groom::Layer& layer);
     // ADR-2308: poses and submits `layer`'s cards from `guides`; false when the layer has none

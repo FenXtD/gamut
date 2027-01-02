@@ -1216,26 +1216,29 @@ float local_shadow_tap(int tile, vec3 pos) {
 // texels of this light at this distance) separate the hair just in front of the fragment, which
 // transmits by Beer-Lambert over its depth band, from opaque casters farther along. Three taps
 // instead of the 3x3 kernel of local_shadow.
-float hair_local_shadow(LocalLight l, vec3 Ld, float dist, float density) {
+// ADR-2624: x the visibility of opaque casters, y the transmittance of the hair in front (their
+// product is the old single value), so dual scattering only spreads light that hair let through.
+vec2 hair_local_shadow(LocalLight l, vec3 Ld, float dist, float density) {
     int tile = local_shadow_tile(l, Ld);
-    if (tile < 0) return 1.0;
+    if (tile < 0) return vec2(1.0);
     // Metres per shadow texel here (a rectangle's cube faces span 2 / tile pixels, ADR-1367).
     float texel = dist * (l.spot.y > 1.5 ? 2.0 * lighting.local_shadow.y * lighting.local_shadow.x : l.spot.w);
     float reach = dist * 0.5; // never sample past the light
     // ADR-1928: strands are not in the depth tiles but in the light's deep opacity tile: opaque
     // casters from one tap just towards the light, the hair in front by its fibre count. Rectangle
     // lights only shadow hair this way (with strands in the depth tiles they stay unshadowed).
-    if (l.spot.y > 1.5 && lighting.hair_local.x < 0.5) return 1.0;
+    if (l.spot.y > 1.5 && lighting.hair_local.x < 0.5) return vec2(1.0);
     if (lighting.hair_local.x > 0.5) {
         float v = local_shadow_tap(tile, v_world_pos + Ld * min(max(0.002, 1.5 * texel), reach));
-        return v > 0.0 ? v * exp(-lighting.hair_layers.z * hair_local_fibres(tile, v_world_pos, texel * lighting.hair_local.w)) : v;
+        return vec2(v, v > 0.0 ? exp(-lighting.hair_layers.z * hair_local_fibres(tile, v_world_pos, texel * lighting.hair_local.w)) : 1.0);
     }
     float d0 = min(max(0.002, 1.5 * texel), reach);
     float d1 = min(max(0.01, 3.0 * texel), reach), d2 = min(max(0.03, 6.0 * texel), reach);
     float v0 = local_shadow_tap(tile, v_world_pos + Ld * d0);
     float v1 = max(local_shadow_tap(tile, v_world_pos + Ld * d1), v0);
     float v2 = max(local_shadow_tap(tile, v_world_pos + Ld * d2), v1);
-    return v0 + (v1 - v0) * exp(-density * 0.5 * (d0 + d1)) + (v2 - v1) * exp(-density * 0.5 * (d1 + d2));
+    float vis = v0 + (v1 - v0) * exp(-density * 0.5 * (d0 + d1)) + (v2 - v1) * exp(-density * 0.5 * (d1 + d2));
+    return vec2(v2, v2 > 1e-4 ? clamp(vis / v2, 0.0, 1.0) : 1.0);
 }
 
 // World-space triplanar mapping (ADR-0197). Each texture is projected along the three world axes
@@ -1458,24 +1461,25 @@ vec3 hair_bsdf(vec3 T, vec3 V, vec3 L, vec3 albedo, float roughness, float tilt,
 // Sun visibility through hair: dense strands write a solid shadow (strand.vert widens them in
 // shadow passes), so three lookups offset towards the sun separate the hair just in front of the
 // fragment (partly transmitting, by Beer-Lambert over the depth band it lies in) from opaque
-// casters farther along (the head, a hat), which still block fully.
-float hair_shadow(vec3 L, float baked, float density) {
-    if (lighting.sun_dir.w < 0.5) return baked;
+// casters farther along (the head, a hat), which still block fully. ADR-2624: x the opaque
+// casters' visibility, y the hair's transmittance, kept apart for the dual scattering.
+vec2 hair_shadow(vec3 L, float baked, float density) {
+    if (lighting.sun_dir.w < 0.5) return vec2(baked, 1.0);
     int count = int(lighting.shadow_params.w);
     float depth = dot(v_world_pos - lighting.camera_pos.xyz, lighting.camera_forward.xyz);
     int c = 0;
     while (c < count - 1 && depth > lighting.cascade_splits[c]) ++c;
     float far_d = lighting.cascade_splits[c];
-    if (depth > far_d) return baked;
+    if (depth > far_d) return vec2(baked, 1.0);
     float texel = lighting.cascade_texel[c];
     if (lighting.hair_opacity.x > 0.5) {
         // ADR-0986: the strands are in the deep opacity map, not the cascades; the cascade sample
         // (offset towards the sun like the layered lookup below) only sees the other casters.
-        float v = sample_cascade_at(c, v_world_pos + L * max(0.002, 1.5 * texel)) * hair_transmittance(v_world_pos);
+        vec2 v = vec2(sample_cascade_at(c, v_world_pos + L * max(0.002, 1.5 * texel)), hair_transmittance(v_world_pos));
         if (c == count - 1) {
             float near_d = c == 0 ? 0.0 : lighting.cascade_splits[c - 1];
             float t = (depth - near_d) / max(far_d - near_d, 1e-4);
-            v = mix(baked, v, clamp((1.0 - t) / max(lighting.cascade_params.z, 1e-4), 0.0, 1.0));
+            v = mix(vec2(baked, 1.0), v, clamp((1.0 - t) / max(lighting.cascade_params.z, 1e-4), 0.0, 1.0));
         }
         return v;
     }
@@ -1485,28 +1489,45 @@ float hair_shadow(vec3 L, float baked, float density) {
     float v1 = max(sample_cascade_at(c, v_world_pos + L * d1), v0);
     float v2 = max(sample_cascade_at(c, v_world_pos + L * d2), v1);
     float vis = v0 + (v1 - v0) * exp(-density * 0.5 * (d0 + d1)) + (v2 - v1) * exp(-density * 0.5 * (d1 + d2));
+    vec2 v = vec2(v2, v2 > 1e-4 ? clamp(vis / v2, 0.0, 1.0) : 1.0);
     if (c == count - 1) {
         float near_d = c == 0 ? 0.0 : lighting.cascade_splits[c - 1];
         float t = (depth - near_d) / max(far_d - near_d, 1e-4);
         float fade = clamp((1.0 - t) / max(lighting.cascade_params.z, 1e-4), 0.0, 1.0);
-        vis = mix(baked, vis, fade);
+        v = mix(vec2(baked, 1.0), v, fade);
     }
-    return vis;
+    return v;
 }
 
 // Full lighting of a strand fragment: sun, clustered local lights and ambient.
 vec3 hair_lighting(vec3 albedo, float roughness, float occlusion, vec3 V) {
     vec3 T = normalize(v_tangent.xyz);
     float tilt = material.hair.y, scatter = material.hair.z, density = max(material.hair.w, 0.0);
+    // ADR-2624: strand.vert packs the strand's baked occlusion and a per-strand random into
+    // v_lightmap.z as -(1 + 0.99 ao + 2 r); other hair geometry leaves 0 (open, no variation).
+    float strand_ao = 1.0;
+    if (v_lightmap.z < -0.5) {
+        float q = -v_lightmap.z - 1.0;
+        float r = floor(q * 0.5 + 0.005);
+        strand_ao = clamp((q - 2.0 * r) / 0.99, 0.0, 1.0);
+        // Fibres differ: each strand's cuticle scales tilt and roughness a little (Marschner's
+        // highlights break into strands instead of one band painted over the groom).
+        float r0 = r * (1.0 / 63.0), r1 = fract(r0 * 7.37 + 0.31);
+        roughness = clamp(roughness * (0.85 + 0.3 * r0), 0.02, 1.0);
+        tilt *= 0.7 + 0.6 * r1;
+    }
     vec3 L = normalize(-lighting.sun_dir.xyz);
     vec3 fake_n = normalize(V - T * dot(T, V) + vec3(0.0, 1e-5, 0.0));
     vec3 sky_irradiance = env_irradiance(fake_n);
     float probe_sun = 1.0;
     vec3 irradiance = volume_irradiance(v_world_pos, fake_n, sky_irradiance, probe_sun);
     float baked_sun = lighting.cascade_params.w > 0.5 ? probe_sun : 1.0;
-    float sun_shadow = hair_shadow(L, baked_sun, density) * cloud_shadow(L);
-    vec3 sun_radiance = lighting.sun_color.rgb * sun_cookie(v_world_pos);
-    vec3 color = hair_bsdf(T, V, L, albedo, roughness, tilt, scatter, sun_shadow) * sun_radiance;
+    // ADR-2624: hair transmittance drives the dual scattering; opaque casters (the head, a hat,
+    // clouds) only scale the result. Before, their shadow went in as hair, and light "scattered
+    // forward" through the head lit the hair on its far side.
+    vec2 sun_vis = hair_shadow(L, baked_sun, density);
+    vec3 sun_radiance = lighting.sun_color.rgb * sun_cookie(v_world_pos) * (sun_vis.x * cloud_shadow(L));
+    vec3 color = hair_bsdf(T, V, L, albedo, roughness, tilt, scatter, sun_vis.y) * sun_radiance;
     if (lighting.ground_color.w > 0.5) {
         vec3 grid = lighting.cluster_grid.xyz;
         vec2 tile = clamp(floor(gl_FragCoord.xy * lighting.screen.xy * grid.xy), vec2(0.0), grid.xy - 1.0);
@@ -1530,11 +1551,14 @@ vec3 hair_lighting(vec3 albedo, float roughness, float occlusion, vec3 V) {
                 atten *= t * t;
             }
             if (atten <= 0.0) continue;
-            atten *= hair_local_shadow(l, Ld, dist, density);
-            if (atten <= 0.0) continue;
-            vec3 radiance = l.color_intensity.rgb * l.color_intensity.w * atten;
+            // ADR-2624: the transmittance goes into the BSDF, as for the sun, so light scattered
+            // forward through the hair in front still arrives (dual scattering) instead of the
+            // whole response being cut by it.
+            vec2 local_vis = hair_local_shadow(l, Ld, dist, density);
+            if (local_vis.x <= 0.0) continue;
+            vec3 radiance = l.color_intensity.rgb * l.color_intensity.w * atten * local_vis.x;
             if (l.spot.y < 1.5) radiance *= local_cookie(l, v_world_pos);
-            color += hair_bsdf(T, V, Ld, albedo, roughness, tilt, scatter, 1.0) * radiance;
+            color += hair_bsdf(T, V, Ld, albedo, roughness, tilt, scatter, local_vis.y) * radiance;
         }
     }
     // Ambient: the irradiance around the view-facing fake normal through the hair's albedo (the
@@ -1542,8 +1566,9 @@ vec3 hair_lighting(vec3 albedo, float roughness, float occlusion, vec3 V) {
     // before, greyed dark hair), and a dim, broad environment reflection for the cuticle.
     // Not the screen-space AO: strands are not in the depth prepass (ADR-0988), so its value at a
     // strand's pixel is the occlusion of the surface behind it (the crease where a head meets the
-    // pillow turned the hair over it charcoal). The groom's own occlusion stands for it.
-    float ao = occlusion;
+    // pillow turned the hair over it charcoal). The groom's own occlusion stands for it, times the
+    // strand's baked self-occlusion (ADR-2624): inner and under-layer strands see less sky.
+    float ao = occlusion * strand_ao;
     vec3 c = clamp(albedo, vec3(0.0), vec3(1.0));
     vec3 ambient = irradiance * c * ao;
     vec3 R = reflect(-V, fake_n);

@@ -255,7 +255,7 @@ std::vector<math::Vec4> run_authored_shader(const std::vector<math::Vec4>& rec, 
     const std::uint32_t pts = dp.points, per = dp.per_guide, full = dp.authored_points - 1;
     std::vector<math::Vec4> out;
     for (std::uint32_t s = 0; s < dp.strands; ++s) {
-        const math::Vec4 h0 = rec[s * 3], h1 = rec[s * 3 + 1];
+        const math::Vec4 h0 = rec[s * kGpuAuthoredHeaderVec4s], h1 = rec[s * kGpuAuthoredHeaderVec4s + 1];
         const std::uint32_t g[3]{ubits(h0.x), ubits(h0.y), ubits(h0.z)}, rp = ubits(h0.w);
         const float w[3]{h1.x, h1.y, h1.z};
         const float fade = dp.style2.y > 0 ? std::clamp((dp.style2.x - float(s)) / dp.style2.y, 0.0f, 1.0f) : 1.0f;
@@ -344,7 +344,7 @@ TEST_CASE("groom authored strands: the GPU records and knots reproduce the CPU d
         CHECK(worst_w < 1e-7f);
         CHECK(out_of_reach == 0.0f);
         for (std::uint32_t s = 0; s < dp.strands; ++s) {
-            CHECK(rec[s * 3 + 2].x == doctest::Approx(cpu.colors[s].x));
+            CHECK(rec[s * kGpuAuthoredHeaderVec4s + 2].x == doctest::Approx(cpu.colors[s].x));
         }
     }
 }

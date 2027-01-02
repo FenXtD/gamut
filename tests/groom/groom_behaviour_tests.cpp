@@ -421,10 +421,10 @@ TEST_CASE("groom sub-clumps (ADR-1125): strands gather into small clumps inside 
     // GPU records and parameters carry it; documents keep the style.
     std::vector<math::Vec4> rec;
     pack_gpu_strands(layer, rec);
-    REQUIRE(rec.size() == layer.strands.size() * 5);
+    REQUIRE(rec.size() == layer.strands.size() * kGpuStrandRecordVec4s);
     for (std::uint32_t i = 0; i < 20; ++i) {
         const std::uint32_t want = layer.strands[i].sub_seed == kNoSubSeed ? i : layer.strands[i].sub_seed;
-        CHECK(std::bit_cast<std::uint32_t>(rec[i * 5 + 4].x) == want);
+        CHECK(std::bit_cast<std::uint32_t>(rec[i * kGpuStrandRecordVec4s + 4].x) == want);
     }
     const GpuDeformParams gp = gpu_deform_params(layer, Lod{});
     CHECK(gp.style3.x == doctest::Approx(1.0f));

@@ -38,6 +38,19 @@ TEST_CASE("strand chunks: mesh encodes strand, point and side; packing pads the 
     CHECK(m.vertices.back().uv == math::Vec2{5, 1});
     for (std::uint32_t i : m.indices) CHECK(i < m.vertices.size());
     CHECK(make_strand_chunk_mesh(1).vertices.size() == kStrandChunkStrands * kMinStrandPoints * 2);
+    // ADR-2625: subdivided meshes add rows between the points; whole points keep exact values.
+    const MeshData sub = make_strand_chunk_mesh(5, 4);
+    CHECK(sub.vertices.size() == kStrandChunkStrands * (4 * 4 + 1) * 2);
+    CHECK(sub.indices.size() == kStrandChunkStrands * 16 * 6);
+    CHECK(sub.vertices[8].position.y == 1.0f);
+    CHECK(sub.vertices[2].position.y == 0.25f);
+    CHECK(sub.vertices[2 * 16].uv.y == 1.0f);
+    CHECK(make_strand_chunk_mesh(5, 9).vertices.size() == sub.vertices.size()); // clamped to 4
+    CHECK(make_strand_chunk_mesh(5, 1).vertices.size() == make_strand_chunk_mesh(5).vertices.size());
+    CHECK(strand_subdivisions(3.0f) == 1);
+    CHECK(strand_subdivisions(10.0f) == 2);
+    CHECK(strand_subdivisions(400.0f) == kMaxStrandSubdivisions);
+    CHECK(strand_subdivisions(std::nanf("")) == 1);
 
     // 70 strands of 3 points: two chunks, the second padded with zero-width strands.
     std::vector<math::Vec4> pts;
@@ -58,6 +71,14 @@ TEST_CASE("strand chunks: mesh encodes strand, point and side; packing pads the 
     CHECK(at(s69).x == 69);
     CHECK(at(s69 + 3).x == doctest::Approx(0.9f));
     CHECK(at(70 * strand_stride(3)).w == 0); // padding
+    // ADR-2624: without appearance data every strand is one colour and unoccluded.
+    CHECK(at(4).x == at(3).x);
+    CHECK(at(s69 + 4).x == doctest::Approx(0.9f));
+    CHECK(static_cast<std::uint32_t>(at(4).w) == (0x3FFFFu << 6));
+    const std::vector<math::Vec4> look(70, math::Vec4{0.5f, 0.25f, 0.125f, 4096.0f});
+    CHECK(pack_strand_chunks(pts, cols, 3, out, look) == 2);
+    CHECK(at(4).y == 0.25f);
+    CHECK(at(s69 + 4).w == 4096.0f);
     CHECK(pack_strand_chunks(pts, cols, 1, out) == 0);
     CHECK(out.empty());
 }
@@ -1246,7 +1267,7 @@ TEST_CASE("gpu strands: the compute deform matches deform_strands (ADR-0982)") {
         groom::StrandBuffer cpu;
         groom::deform_strands(*layer, guides, lod, cpu);
         std::vector<math::Mat4> ref;
-        const std::uint32_t chunks = pack_strand_chunks(cpu.points, cpu.colors, cpu.points_per_strand, ref);
+        const std::uint32_t chunks = pack_strand_chunks(cpu.points, cpu.colors, cpu.points_per_strand, ref, cpu.appearance);
         const groom::GpuDeformParams dp = groom::gpu_deform_params(*layer, lod);
         CHECK(dp.strands == cpu.strands);
         CHECK(dp.points == cpu.points_per_strand);
@@ -1286,7 +1307,7 @@ TEST_CASE("gpu strands: the compute deform matches deform_strands (ADR-0982)") {
         const std::size_t vec4s = ref.size() * 4;
         for (std::size_t i = 0; i < vec4s; ++i) {
             const math::Vec4 e = ref[i / 4].c[i % 4], g = got[i];
-            const bool colour = i % strand_stride(dp.points) == dp.points;
+            const bool colour = i % strand_stride(dp.points) >= dp.points; // colour and appearance (ADR-2624)
             if (colour) {
                 worst_c = std::max({worst_c, std::abs(e.x - g.x), std::abs(e.y - g.y), std::abs(e.z - g.z), std::abs(e.w - g.w)});
             } else {
@@ -1355,7 +1376,7 @@ TEST_CASE("gpu strands: authored strands deform on the GPU as on the CPU (ADR-23
         groom::StrandBuffer cpu;
         groom::deform_strands(layer, guides, lod, cpu);
         std::vector<math::Mat4> ref;
-        pack_strand_chunks(cpu.points, cpu.colors, cpu.points_per_strand, ref);
+        pack_strand_chunks(cpu.points, cpu.colors, cpu.points_per_strand, ref, cpu.appearance);
         const groom::GpuDeformParams dp = groom::gpu_deform_params(layer, lod);
         REQUIRE(dp.authored_points == full_points);
         r.begin(Camera3D::look_at({0, 1.6f, 1.0f}, {0, 1.6f, 0}, {0, 1, 0}), DirectionalLight{}, Environment{});
@@ -1386,7 +1407,7 @@ TEST_CASE("gpu strands: authored strands deform on the GPU as on the CPU (ADR-23
         float worst = 0, worst_w = 0, worst_c = 0;
         for (std::size_t i = 0; i < ref.size() * 4; ++i) {
             const math::Vec4 e = ref[i / 4].c[i % 4], g = got[i];
-            if (i % strand_stride(dp.points) == dp.points) {
+            if (i % strand_stride(dp.points) >= dp.points) { // colour and appearance (ADR-2624)
                 worst_c = std::max({worst_c, std::abs(e.x - g.x), std::abs(e.y - g.y), std::abs(e.z - g.z), std::abs(e.w - g.w)});
             } else {
                 worst = std::max({worst, std::abs(e.x - g.x), std::abs(e.y - g.y), std::abs(e.z - g.z)});

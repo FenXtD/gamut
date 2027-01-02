@@ -306,6 +306,7 @@ set(GAMUT_GPU_TEST_SOURCES
     render/gpu_subsurface_tests.cpp
     render/gpu_thin_geometry_tests.cpp
     render/gpu_strand_tests.cpp
+    render/gpu_hair_lookdev_tests.cpp
         render/gpu_character_lod_tests.cpp
         render/gpu_occlusion_tests.cpp
         render/gpu_local_shadow_tests.cpp

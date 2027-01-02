@@ -702,6 +702,8 @@ struct ExtractStats {
     std::uint32_t groom_reused{0}, groom_rebuilt{0};
     // ADR-2308: groom layers drawn as hair cards (low settings, small heads, no strand shaders).
     std::uint32_t groom_card_layers{0};
+    // ADR-2625: strand draws whose segments were subdivided on the Catmull-Rom curve (close-ups).
+    std::uint32_t groom_subdivided_layers{0};
     bool camera_found{false};
 };
 

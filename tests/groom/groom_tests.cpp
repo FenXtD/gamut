@@ -372,3 +372,54 @@ TEST_CASE("groom: partial LODs thin the last kept strands instead of popping the
     CHECK(p.style2.y > 0.0f);
     CHECK(p.style1.y == doctest::Approx(front));
 }
+
+TEST_CASE("groom: baked strand occlusion darkens inner hair, not the outer layer (ADR-2624)") {
+    Style st = region_style(Region::Scalp);
+    auto layer = grow_layer(scalp(), Region::Scalp, st, 3);
+    REQUIRE(layer.ok());
+    const auto t0 = std::chrono::steady_clock::now();
+    bake_strand_occlusion(*layer);
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    MESSAGE("occlusion bake " << layer->strands.size() << " strands: " << ms << " ms");
+    double root = 0, mid = 0, tip = 0;
+    float lo = 1, hi = 0;
+    for (const Strand& s : layer->strands) {
+        for (float v : s.occlusion) {
+            CHECK(v >= 0.0f);
+            CHECK(v <= 1.0f);
+            lo = std::min(lo, v), hi = std::max(hi, v);
+        }
+        root += s.occlusion[0], mid += s.occlusion[1], tip += s.occlusion[2];
+    }
+    const double n = static_cast<double>(layer->strands.size());
+    root /= n, mid /= n, tip /= n;
+    MESSAGE("mean occlusion root " << root << " mid " << mid << " tip " << tip);
+    CHECK(root < tip); // roots sit in the thickest hair against the head
+    CHECK(root < 0.7);
+    CHECK(tip > 0.4);
+    CHECK(hi - lo > 0.3f); // varies across the groom
+    // Deterministic and the cook calls it.
+    auto again = grow_layer(scalp(), Region::Scalp, st, 3);
+    REQUIRE(again.ok());
+    bool same = true;
+    for (std::size_t i = 0; i < 64; ++i) same = same && again->strands[i].occlusion == layer->strands[i].occlusion;
+    CHECK(same);
+    // Packed: 6 bits each, into the appearance record with the tip colour.
+    const Strand& s = layer->strands[11];
+    const Vec4 a = strand_appearance(*layer, s);
+    CHECK(a.x == layer->style.tip_color.x * s.color.x);
+    const auto bits = static_cast<std::uint32_t>(a.w);
+    CHECK(static_cast<float>(bits) == a.w);
+    CHECK((bits >> 6) == pack_strand_occlusion(s));
+    CHECK(static_cast<float>(bits >> 18) / 63.0f == doctest::Approx(s.occlusion[0]).epsilon(0.02));
+    std::vector<Vec4> rec;
+    pack_gpu_strands(*layer, rec);
+    CHECK(rec[11 * kGpuStrandRecordVec4s + 5].w == a.w);
+    StrandBuffer out;
+    deform_strands(*layer, guide_points(*layer), {}, out);
+    REQUIRE(out.appearance.size() == out.strands);
+    CHECK(out.appearance[11].w == a.w);
+    // Other regions keep open sky.
+    auto brows = grow_layer(scalp(), Region::Eyebrows, region_style(Region::Eyebrows), 3);
+    if (brows.ok() && !brows->strands.empty()) CHECK(brows->strands[0].occlusion[0] == 1.0f);
+}

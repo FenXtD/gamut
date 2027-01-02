@@ -4,7 +4,11 @@
 // Strands are drawn as skinned instances of a small "strand chunk" mesh (make_strand_chunk_mesh):
 // each vertex names a strand of the chunk, a point along it and a side, and the joint palette
 // (storage buffer, slot 0) holds the points instead of matrices. Per strand: `points` vec4s
-// (xyz position, w full width in metres) then one vec4 colour (linear rgb). The instance's palette
+// (xyz position, w full width in metres), its root colour (linear rgb) and its appearance
+// (ADR-2624: tip colour, and in w root/middle/tip baked occlusion and a random, see
+// render/strands.hpp). The colour runs from root to tip, and v_lightmap.z carries the strand's
+// occlusion at this point and its random to the hair shading model as -(1 + 0.99 ao + 2 r),
+// r = 0..63 (never > 0.5, which would mean lightmapped). The instance's palette
 // base (in_normal0.w, in matrices = four vec4s) is where its chunk starts, so a groom is one
 // instanced draw of many chunks and a level of detail is simply fewer chunks (the strands are
 // stored shuffled, any prefix is an even thinning).
@@ -94,15 +98,29 @@ struct StrandVertex {
     vec2 pixels;    // drawn ribbon width and true width, in pixels (forward passes)
 };
 
-// Expands point `i` of the strand starting at vec4 `first` (stride: `points` + 1).
-StrandVertex strand_vertex(mat4 model, uint first, uint i, uint points, float side) {
+// Expands point `i` of the strand starting at vec4 `first` (stride: `points` + 2).
+// `along` > 0 (ADR-2625, subdivided chunk meshes): the point that far from point `i` towards i + 1 on
+// the uniform Catmull-Rom curve through the strand's points (end points repeated), its width
+// linear between them. along == 0 is exactly the point, as without subdivision.
+StrandVertex strand_vertex(mat4 model, uint first, uint i, float along, uint points, float side) {
     uint last = points - 1u;
     vec4 p = strand_vec4(first + i);
     vec3 a = (model * vec4(strand_vec4(first + (i > 0u ? i - 1u : 0u)).xyz, 1.0)).xyz;
     vec3 b = (model * vec4(strand_vec4(first + min(i + 1u, last)).xyz, 1.0)).xyz;
+    vec3 t = b - a;
+    if (along > 0.0 && i < last) {
+        vec3 p0 = strand_vec4(first + (i > 0u ? i - 1u : 0u)).xyz, p1 = p.xyz;
+        vec4 q2 = strand_vec4(first + i + 1u);
+        vec3 p2 = q2.xyz, p3 = strand_vec4(first + min(i + 2u, last)).xyz;
+        float u1 = along, u2 = u1 * u1, u3 = u2 * u1;
+        vec3 k1 = 2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3, k2 = 3.0 * p1 - p0 - 3.0 * p2 + p3;
+        vec3 c = 0.5 * (2.0 * p1 + (p2 - p0) * u1 + k1 * u2 + k2 * u3);
+        vec3 dc = 0.5 * ((p2 - p0) + k1 * (2.0 * u1) + k2 * (3.0 * u2));
+        p = vec4(c, mix(p.w, q2.w, u1));
+        t = mat3(model) * dc;
+    }
     StrandVertex v;
     vec3 world = (model * vec4(p.xyz, 1.0)).xyz;
-    vec3 t = b - a;
     float tl = length(t);
     v.tangent = tl > 1e-9 ? t / tl : vec3(0.0, 1.0, 0.0);
     // View ray through `world` for any projection: the line on which clip x/w and y/w stay
@@ -148,15 +166,18 @@ void main() {
     mat4 model = mat4(in_model0, in_model1, in_model2, in_model3);
     uint points = uint(in_uv.x + 0.5);
     uint strand = uint(in_pos.x + 0.5);
-    uint point = uint(in_pos.y + 0.5);
-    uint stride = points + 1u;
+    // ADR-2625: subdivided meshes carry the fractional point; whole points are exact integers.
+    uint point = uint(floor(in_pos.y + 1e-4));
+    float along = max(in_pos.y - float(point), 0.0);
+    if (along < 1e-3) along = 0.0;
+    uint stride = points + 2u;
     uint first = uint(in_normal0.w + 0.5) * 4u + strand * stride;
-    StrandVertex v = strand_vertex(model, first, point, points, in_pos.z);
+    StrandVertex v = strand_vertex(model, first, point, along, points, in_pos.z);
     gl_Position = frame.view_proj * vec4(v.world, 1.0);
 #if defined(VX_MOTION)
     mat4 prev_model = transpose(mat4(in_prev_row0, in_prev_row1, in_prev_row2, vec4(0.0, 0.0, 0.0, 1.0)));
     uint prev_first = uint(in_normal1.w + 0.5) * 4u + strand * stride;
-    StrandVertex pv = strand_vertex(prev_model, prev_first, point, points, in_pos.z);
+    StrandVertex pv = strand_vertex(prev_model, prev_first, point, along, points, in_pos.z);
     v_current = frame.prev_view_proj * vec4(v.world, 1.0);
     v_previous = frame.prev_view_proj * vec4(pv.world, 1.0);
 #elif defined(VX_SHADOW)
@@ -164,12 +185,18 @@ void main() {
     v_coverage = v.coverage;
 #else
     vec4 color = strand_vec4(first + points);
+    vec4 look = strand_vec4(first + points + 1u);
+    uint bits = uint(max(look.w, 0.0) + 0.5);
+    float uu = in_uv.y;
+    vec3 aos = vec3(float((bits >> 18u) & 63u), float((bits >> 12u) & 63u), float((bits >> 6u) & 63u)) * (1.0 / 63.0);
+    // Quadratic through the root, middle and tip samples.
+    float ao = clamp(aos.x * (2.0 * uu * uu - 3.0 * uu + 1.0) + aos.y * (4.0 * uu - 4.0 * uu * uu) + aos.z * (2.0 * uu * uu - uu), 0.0, 1.0);
     v_world_pos = v.world;
     v_normal = v.normal;
     v_uv = vec2(in_pos.z * 0.5 + 0.5, in_uv.y);
     v_tangent = vec4(v.tangent, 1.0);
-    v_color = vec4(color.rgb, v.coverage);
-    v_lightmap = vec3(v.pixels, 0.0); // z stays 0: strands are never lightmapped
+    v_color = vec4(mix(color.rgb, look.rgb, uu), v.coverage);
+    v_lightmap = vec3(v.pixels, -(1.0 + 0.99 * ao + 2.0 * float(bits & 63u))); // never lightmapped (z < 0.5)
     // w: a per-strand random offset for the coverage dither, so overlapping sub-pixel strands
     // keep different pixels and their coverage adds up instead of repeating one pattern.
     uint h = (strand + 0x9e37u * uint(in_normal0.w + 0.5)) * 2654435761u;

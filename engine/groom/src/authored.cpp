@@ -155,6 +155,7 @@ Result<void> rebind_authored_strands(Layer& layer) {
         }
     }
     layer.authored_strands = static_cast<std::uint32_t>(n);
+    if (bakes_occlusion(layer.region)) bake_strand_occlusion(layer); // ADR-2624
     return {};
 }
 

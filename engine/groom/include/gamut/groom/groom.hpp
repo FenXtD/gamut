@@ -132,6 +132,9 @@ struct Strand {
     std::uint32_t sub_seed{kNoSubSeed}; // strand whose curve this one sub-clumps toward (ADR-1125)
     std::uint32_t seed{0};
     math::Vec3 color;
+    // ADR-2624: ambient occlusion baked at rest by bake_strand_occlusion, at the root, the middle
+    // and the tip (1 = open sky). Not stored in .vgroom: the cook recomputes it.
+    std::array<float, 3> occlusion{1.0f, 1.0f, 1.0f};
 };
 
 // Hair rig joints (ADR-1916): a joint in its bind pose, groom space. Parents come before their
@@ -243,6 +246,30 @@ void assign_sub_clumps(Layer& layer, std::span<const math::Vec3> roots);
 // Cooks render strands for a layer whose guides are set (grown, loaded or authored).
 [[nodiscard]] Result<void> build_strands(Layer& layer, const Surface& surface);
 
+// ADR-2624: strand ambient occlusion baked at rest, the ambient half of what Unreal's hair
+// voxelization and Lipp et al. 2026's hair-mesh occlusion give. The rest strands are splatted into
+// a fibre density grid (0.7 x projected fibre area per volume, the renderer's fibre opacity) and
+// every strand's root, middle and tip march `directions` cosine-weighted rays over the hemisphere
+// facing away from the head (a sphere fitted to the roots, which blocks rays), `reach` metres
+// each. The result is stored in Strand::occlusion and costs nothing per frame: it rides with the
+// strand through simulation, as the guides move it. build_strands and rebind_authored_strands
+// call it for scalp, beard and custom layers; other regions (short, sparse) keep 1.
+struct OcclusionBake {
+    float reach{0.06f};        // metres each ray looks through the hair
+    float cell{0.004f};        // density grid cell (m), widened to keep at most 112 cells a side
+    float fibre_opacity{0.7f}; // optical depth of one fibre crossing
+    bool head{true};           // the fitted root sphere blocks rays
+};
+void bake_strand_occlusion(Layer& layer, const OcclusionBake& bake = {});
+// Regions whose cook bakes occlusion (scalp, beard, custom).
+[[nodiscard]] bool bakes_occlusion(Region region) noexcept;
+// 18 bits: root, middle and tip occlusion at 6 bits each.
+[[nodiscard]] std::uint32_t pack_strand_occlusion(const Strand& s) noexcept;
+// The per-strand appearance record the renderer reads after the colour (ADR-2624): the tip
+// colour (style tip_color x the strand's tint) and, as an exactly representable integer in w,
+// pack_strand_occlusion << 6 | a 6-bit per-strand random.
+[[nodiscard]] math::Vec4 strand_appearance(const Layer& layer, const Strand& s) noexcept;
+
 // Authored strand curves to bind (ADR-2304): polylines in the layer's space, curve k spanning
 // points[first[k], first[k + 1]). `widths` (one per curve, a multiplier of the style's widths) and
 // `colors` (one per curve, a multiplier of root_color) are optional.
@@ -275,7 +302,10 @@ struct StrandCurveInput {
 // Render strands written for a frame: `points_per_strand` points each, xyz + width (metres).
 struct StrandBuffer {
     std::vector<math::Vec4> points;
-    std::vector<math::Vec3> colors; // per strand
+    std::vector<math::Vec3> colors; // per strand: root colour
+    // ADR-2624, per strand: tip colour (linear rgb) and, in w, the packed occlusion and random
+    // of strand_appearance(). Empty from producers that predate it (drawn as root colour, open).
+    std::vector<math::Vec4> appearance;
     std::uint32_t points_per_strand{0};
     std::uint32_t strands{0};
 };
@@ -299,8 +329,8 @@ void deform_strands(const Layer& layer, std::span<const math::Vec3> guides, cons
 // GPU twin of deform_strands (ADR-0982, render/shaders/strand_deform.comp). The per-strand inputs
 // never change after cooking: pack them once (five vec4s per strand: blend and clump guide indices
 // as uint bits, weights 0 and 1, length, curl phase, root-frame offset, width, colour, seed) and
-// upload them; each frame only the guide points and these parameters go to the GPU.
-inline constexpr std::uint32_t kGpuStrandRecordVec4s = 5; // + sub-clump seed (ADR-1125)
+// upload them (a sixth vec4, ADR-2624, is the strand_appearance record); each frame only the guide points and these parameters go to the GPU.
+inline constexpr std::uint32_t kGpuStrandRecordVec4s = 6; // + sub-clump seed (ADR-1125), appearance (ADR-2624)
 void pack_gpu_strands(const Layer& layer, std::vector<math::Vec4>& out);
 struct GpuDeformParams {
     std::uint32_t strands{0}, points{0}, per_guide{0}, segments{0}; // strands kept by the LOD, points per strand
@@ -317,13 +347,13 @@ struct GpuDeformParams {
 [[nodiscard]] GpuDeformParams gpu_deform_params(const Layer& layer, const Lod& lod);
 
 // ADR-2307: GPU twin of the authored-strand deform (ADR-2304, render/shaders/strand_authored.comp).
-// pack_gpu_authored writes, once, three vec4s per strand (guide indices and the first rest point
-// as uint bits; the three weights and the width; the colour), then every strand's rest points
+// pack_gpu_authored writes, once, four vec4s per strand (guide indices and the first rest point
+// as uint bits; the three weights and the width; the colour; the strand_appearance), then every strand's rest points
 // (xyz, arc length from the root). Each frame authored_gpu_knots writes three vec4s per guide knot
 // (current point and rest arc length; rest-to-current rotation; rest point), the same tables the
 // CPU deform uses. Both are empty when the layer has no usable authored strands; with them
 // gpu_deform_params sets `authored_points`, the widths and the LOD fade.
-inline constexpr std::uint32_t kGpuAuthoredHeaderVec4s = 3;
+inline constexpr std::uint32_t kGpuAuthoredHeaderVec4s = 4; // + appearance (ADR-2624)
 inline constexpr std::uint32_t kGpuAuthoredKnotVec4s = 3;
 void pack_gpu_authored(const Layer& layer, std::vector<math::Vec4>& out);
 void authored_gpu_knots(const Layer& layer, std::span<const math::Vec3> guides, std::vector<math::Vec4>& out);

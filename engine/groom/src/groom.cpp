@@ -526,6 +526,7 @@ Result<void> build_strands(Layer& layer, const Surface& surface) {
         std::swap(roots[i - 1], roots[o]);
     }
     assign_sub_clumps(layer, roots);
+    if (bakes_occlusion(layer.region)) bake_strand_occlusion(layer); // ADR-2624
     return {};
 }
 
@@ -685,6 +686,7 @@ void deform_authored(const Layer& layer, std::span<const Vec3> guides, const Lod
     out.strands = static_cast<std::uint32_t>(n);
     out.points.resize(n * pts);
     out.colors.resize(n);
+    out.appearance.resize(n);
     std::vector<float> taper(pts);
     for (std::uint32_t j = 0; j < pts; ++j) {
         const float u = static_cast<float>(j) / static_cast<float>(pts - 1);
@@ -728,6 +730,7 @@ void deform_authored(const Layer& layer, std::span<const Vec3> guides, const Lod
                 out.points[si * pts + j] = {p.x, p.y, p.z, taper[j] * wid};
             }
             out.colors[si] = {st.root_color.x * s.color.x, st.root_color.y * s.color.y, st.root_color.z * s.color.z};
+            out.appearance[si] = strand_appearance(layer, s);
         }
     };
     constexpr std::size_t kGrain = 256;
@@ -744,6 +747,7 @@ void deform_strands(const Layer& layer, std::span<const Vec3> guides, const Lod&
     out.strands = 0;
     out.points.clear();
     out.colors.clear();
+    out.appearance.clear();
     if (layer.strands.empty() || guides.size() < layer.guides.size() * per_guide) return;
     if (!layer.authored.empty()) return deform_authored(layer, guides, lod, out, jobs);
     const float keep = lod.strands > 0.0f ? std::min(lod.strands, 1.0f) : 0.0f; // NaN keeps none (ADR-1412)
@@ -758,6 +762,7 @@ void deform_strands(const Layer& layer, std::span<const Vec3> guides, const Lod&
     out.strands = static_cast<std::uint32_t>(n);
     out.points.resize(n * pts);
     out.colors.resize(n);
+    out.appearance.resize(n);
     const float L = st.length;
     // Per-point tables shared by every strand.
     std::vector<float> clump_w(pts), sub_w(pts), ramp(pts), taper(pts);
@@ -923,6 +928,7 @@ void deform_strands(const Layer& layer, std::span<const Vec3> guides, const Lod&
         for (std::size_t l = 0; l < lanes; ++l) {
             const Strand& s = layer.strands[b0 + l];
             out.colors[b0 + l] = {st.root_color.x * s.color.x, st.root_color.y * s.color.y, st.root_color.z * s.color.z};
+            out.appearance[b0 + l] = strand_appearance(layer, s);
         }
     }
     };
@@ -949,6 +955,7 @@ void pack_gpu_strands(const Layer& layer, std::vector<Vec4>& out) {
         r[2] = {s.offset.x, s.offset.y, s.offset.z, s.width};
         r[3] = {st.root_color.x * s.color.x, st.root_color.y * s.color.y, st.root_color.z * s.color.z, bits(s.seed)};
         r[4] = {bits(s.sub_seed < layer.strands.size() ? s.sub_seed : static_cast<std::uint32_t>(i)), 0.0f, 0.0f, 0.0f};
+        r[5] = strand_appearance(layer, s); // ADR-2624
     }
 }
 
@@ -1004,6 +1011,7 @@ void pack_gpu_authored(const Layer& layer, std::vector<Vec4>& out) {
         out.push_back({bits(s.guides[0]), bits(s.guides[1]), bits(s.guides[2]), bits(rest_first + static_cast<std::uint32_t>(si) * pts)});
         out.push_back({s.weights[0], s.weights[1], s.weights[2], s.width});
         out.push_back({st.root_color.x * s.color.x, st.root_color.y * s.color.y, st.root_color.z * s.color.z, 0.0f});
+        out.push_back(strand_appearance(layer, s)); // ADR-2624
     }
     for (std::size_t si = 0; si < n; ++si) {
         const Vec3* sp = au.points.data() + si * pts;

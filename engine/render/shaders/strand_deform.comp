@@ -8,13 +8,14 @@
 //
 // Inputs (SceneRenderer::submit_strand_deform):
 //   guides   this frame's guide points, guide-major (xyz, w unused), `per_guide` per guide
-//   records  five vec4s per strand (groom::pack_gpu_strands):
+//   records  six vec4s per strand (groom::pack_gpu_strands):
 //            r0 uint: blend guides 0..2, clump guide
 //            r1: weights 0 and 1 (weight 2 = 1 - both), length (0..1 of the guide), curl phase
 //            r2: offset in the root frame (along a, t, b), width factor
 //            r3: linear colour rgb, uint seed (frizz hash)
 //            r4 uint: x the sub-clump seed strand (itself when none; ADR-1125), yzw unused
-//   output   the palette: strand s starts at vec4 base + s * (points + 1)
+//            r5: appearance (ADR-2624: tip colour rgb, packed occlusion and random), copied
+//   output   the palette: strand s starts at vec4 base + s * (points + 2): points, colour, appearance
 layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 
 #ifdef GAMUT_MSL
@@ -80,18 +81,18 @@ void main() {
     uint s = gl_GlobalInvocationID.x;
     if (s >= u.base.w) return;
     uint pts = u.meta.y;
-    uint o = u.base.x + s * (pts + 1u);
+    uint o = u.base.x + s * (pts + 2u);
     if (s >= u.meta.x) { // padding of the last chunk: zero-width strands
-        for (uint j = 0u; j <= pts; ++j) points[o + j] = vec4(0.0);
+        for (uint j = 0u; j <= pts + 1u; ++j) points[o + j] = vec4(0.0);
         return;
     }
-    uvec4 r0 = records[u.base.z + s * 5u];
-    vec4 r1 = uintBitsToFloat(records[u.base.z + s * 5u + 1u]);
-    vec4 r2 = uintBitsToFloat(records[u.base.z + s * 5u + 2u]);
-    uvec4 r3 = records[u.base.z + s * 5u + 3u];
+    uvec4 r0 = records[u.base.z + s * 6u];
+    vec4 r1 = uintBitsToFloat(records[u.base.z + s * 6u + 1u]);
+    vec4 r2 = uintBitsToFloat(records[u.base.z + s * 6u + 2u]);
+    uvec4 r3 = records[u.base.z + s * 6u + 3u];
     // Sub-clump seed (ADR-1125): its blend guides and weights at this strand's length, and its
     // root offset relative to this strand's.
-    uint seed_rec = u.base.z + records[u.base.z + s * 5u + 4u].x * 5u;
+    uint seed_rec = u.base.z + records[u.base.z + s * 6u + 4u].x * 6u;
     uvec4 q0 = records[seed_rec];
     vec4 q1 = uintBitsToFloat(records[seed_rec + 1u]);
     q1.z = r1.z;
@@ -146,4 +147,5 @@ void main() {
         if (j + 2u < pts) sample_curve(r0, r1, j + 2u, next, next_c);
     }
     points[o + pts] = vec4(uintBitsToFloat(r3.xyz), 1.0);
+    points[o + pts + 1u] = uintBitsToFloat(records[u.base.z + s * 6u + 5u]);
 }
