@@ -264,6 +264,70 @@ TEST_CASE("pcg: a point's random choices survive upstream filtering, so editing 
     (void)out;
 }
 
+// ADR-2698: across_ground measures Self Prune and Difference over XZ, so height does not count.
+TEST_CASE("pcg: Self Prune and Difference across the ground") {
+    ScriptGraph g = procedural();
+    // A 5 x 5 grid 1 m apart on a steep ramp: y = 10 x, so neighbours along x are about 10 m apart in 3D.
+    const std::uint32_t grid = g.add_node("pcg.grid");
+    g.node(grid)->inputs.set("count_x", Value(5.0));
+    g.node(grid)->inputs.set("count_z", Value(5.0));
+    g.node(grid)->inputs.set("spacing", Value(1.0));
+    const std::uint32_t marker = g.add_node("pcg.grid");
+    g.node(marker)->inputs.set("count_x", Value(1.0));
+    g.node(marker)->inputs.set("count_z", Value(1.0));
+    const std::uint32_t diff = g.add_node("pcg.difference");
+    g.node(diff)->inputs.set("radius", Value(1.5));
+    REQUIRE(g.connect(marker, "points", diff, "exclude"));
+    const std::uint32_t project = g.add_node("pcg.project");
+    REQUIRE(g.connect(grid, "points", project, "points"));
+    REQUIRE(g.connect(project, "points", diff, "points"));
+    output_from(g, diff);
+    graph::ProceduralContext ctx;
+    ctx.surface = [](float x, float, graph::SurfaceHit& h) {
+        h.height = 10.0f * x;
+        h.normal = {-10.0f, 1.0f, 0.0f};
+        return true;
+    };
+    // In 3D only the marker's own spot and its z neighbours (same x, so same height) are near it.
+    const auto straight = graph::evaluate_procedural_graph(g, ctx);
+    REQUIRE_MESSAGE(straight.ok(), straight.error_text());
+    CHECK(straight.points.size() == 25 - 3);
+    // Across the ground the 3 x 3 block around it (diagonals at 1.41 m) is cleared.
+    g.node(diff)->inputs.set("across_ground", Value(true));
+    const auto ground = graph::evaluate_procedural_graph(g, ctx);
+    REQUIRE_MESSAGE(ground.ok(), ground.error_text());
+    CHECK(ground.points.size() == 25 - 9);
+    for (const auto& p : ground.points)
+        CHECK(std::max(std::abs(p.position.x), std::abs(p.position.z)) > 1.5f);
+
+    // Self Prune: 3D keeps every ramp column apart but prunes along z; across the ground only
+    // points at least 2 m apart on the map survive.
+    ScriptGraph q = procedural();
+    const std::uint32_t qgrid = q.add_node("pcg.grid");
+    q.node(qgrid)->inputs.set("count_x", Value(6.0));
+    q.node(qgrid)->inputs.set("count_z", Value(6.0));
+    q.node(qgrid)->inputs.set("spacing", Value(1.0));
+    const std::uint32_t qproject = q.add_node("pcg.project");
+    REQUIRE(q.connect(qgrid, "points", qproject, "points"));
+    const std::uint32_t prune = q.add_node("pcg.self_prune");
+    q.node(prune)->inputs.set("radius", Value(2.0));
+    REQUIRE(q.connect(qproject, "points", prune, "points"));
+    output_from(q, prune);
+    const auto pruned3d = graph::evaluate_procedural_graph(q, ctx);
+    REQUIRE_MESSAGE(pruned3d.ok(), pruned3d.error_text());
+    q.node(prune)->inputs.set("across_ground", Value(true));
+    const auto pruned2d = graph::evaluate_procedural_graph(q, ctx);
+    REQUIRE_MESSAGE(pruned2d.ok(), pruned2d.error_text());
+    CHECK(pruned2d.points.size() < pruned3d.points.size());
+    for (std::size_t i = 0; i < pruned2d.points.size(); ++i)
+        for (std::size_t j = i + 1; j < pruned2d.points.size(); ++j) {
+            const Vec3 d = pruned2d.points[i].position - pruned2d.points[j].position;
+            CHECK(d.x * d.x + d.z * d.z >= 4.0f - 1e-4f);
+        }
+    q.node(prune)->inputs.set("across_ground", Value(false));
+    CHECK(graph::evaluate_procedural_graph(q, ctx).points.size() == pruned3d.points.size());
+}
+
 TEST_CASE("pcg: Self Prune, Difference, Noise, Merge and Set Asset") {
     ScriptGraph g = procedural();
     const std::uint32_t scatter = g.add_node("pcg.scatter");

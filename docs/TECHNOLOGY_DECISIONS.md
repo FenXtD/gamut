@@ -21488,3 +21488,12 @@ The next-longest jobs were the thread sanitizer at 73 minutes and Linux Release 
 - **Evidence:** `gamut_cli_pcg` (`tests/cli/pcg_smoke.cmake`) makes a project with a 3 x 2 grid graph that sets an `age` attribute, runs `gamut check`, then a `gamut test` case gives an entity the component, waits for six children and reads each one's `procgen.point` attributes.
 - **Alternatives considered:** Keeping per-host settings code (it had already drifted: the CLI had none); putting the helper in `procgen` (it needs the asset database and runtime mesh data, which procgen does not depend on).
 - **Consequences and limits:** Studio keeps its own settings (edit-time budget and settle counts, ADR-2687). Headless games build graphs without a time budget, as the Player does.
+
+### ADR-2698: Self Prune and Difference across the ground
+
+- **Status:** Accepted.
+- **Context:** Self Prune and Difference (ADR-2501) measure straight-line 3D distance. Clearing boulders around Ridge Run's hilltop beacons with markers at y = 0 left boulders 3 m from a beacon whose hill rose well above the markers, and even after projecting the markers, points on a slope were cleared less across the map than the radius suggests. Placement rules such as "no rocks within 6 m of the path" and "trees at least 4 m apart" usually mean distance on the map.
+- **Decision:** Both nodes gain an `across_ground` pin (default off, so existing graphs evaluate as before). When on, positions are flattened to y = 0 for the spatial hash and distance tests, so only XZ distance counts. The node tips now say which distance is used.
+- **Evidence:** `pcg: Self Prune and Difference across the ground` in `gamut_graph_tests`: on a 10:1 ramp a Difference marker clears its 3 z neighbours in 3D but the whole 3 x 3 block across the ground, and Self Prune across the ground keeps every pair at least the radius apart in XZ and fewer points than in 3D.
+- **Alternatives considered:** Changing the default to XZ (would silently change saved graphs and breaks stacked points such as shelves or floors, where height matters); a separate Ground Difference node (duplicates the node list for one flag).
+- **Consequences and limits:** The cell grid is still 3D-keyed, so flattening just puts every point in the y = 0 layer; dense points with very different heights cost no more than before. Other distance-based nodes (Spline Distance) already measure across the ground.

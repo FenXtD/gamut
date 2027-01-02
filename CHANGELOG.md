@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Procedural graphs: Self Prune and Difference have an `across_ground` option that measures distance over the map (XZ) and ignores height, for clearings and spacing on hills (ADR-2698).
 - Procedural graphs now build in `gamut simulate`, `gamut test` and `gamut serve`, so a game's Luau tests can check what its ProceduralGraph components place; the CLI's headless game also runs procedural cities (ADR-2697).
 - `gamut_bench_procgen` times procedural graph evaluation, Copy Points and rebuilds: on 2 cores a 10 000-object rebuild that keeps its objects takes 3.9 ms against 14.7 ms for spawning them again (ADR-2696).
 - Build: sparse module checkouts (`get_gamut.py`) include the shared test header `tests/timing_budget.hpp`, the tilemap module's `third_party/stb` and the render tests' asset helpers again, and `manifest.py check` catches module tests that include files outside their checkout (ADR-2695).

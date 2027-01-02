@@ -80,13 +80,19 @@ std::vector<NodeDesc> build_library() {
     node("pcg.bounds", "Filter", "Box Filter",
          {points(), pin("center", T::Vector, vec(0, 0, 0)), pin("size", T::Vector, vec(10, 10, 10))}, inside_outside(),
          "Splits the points by whether they lie inside the box of `size` centred on center (a clearing, a road corridor).");
-    node("pcg.self_prune", "Filter", "Self Prune", {points(), pin("radius", T::Number, Value(1.0))}, {points()},
-         "Removes points until no two are closer than radius (straight-line, 3D), visiting them in a random order "
-         "fixed per point.");
+    // across_ground: ADR-2698.
+    node(
+        "pcg.self_prune", "Filter", "Self Prune",
+        {points(), pin("radius", T::Number, Value(1.0)), pin("across_ground", T::Bool, Value(false))}, {points()},
+        "Removes points until no two are closer than radius, visiting them in a random order fixed per point. Distance "
+        "is straight-line (3D); across_ground measures it over XZ only, ignoring height, as on a map.");
     node("pcg.difference", "Filter", "Difference",
-         {points(), pin("exclude", T::Points), pin("radius", T::Number, Value(1.0))}, {points()},
+         {points(), pin("exclude", T::Points), pin("radius", T::Number, Value(1.0)),
+          pin("across_ground", T::Bool, Value(false))},
+         {points()},
          "Removes the points within radius of any point in exclude: keeps bushes off paths, grass away from rocks. "
-         "Distance is straight-line (3D), so project both sets onto the same surface to clear across the ground.");
+         "Distance is straight-line (3D); across_ground measures it over XZ only, ignoring height, so points on a "
+         "hillside are cleared around a marker left at y = 0.");
 
     // Combine and modify.
     node("pcg.merge", "Combine", "Merge", {pin("a", T::Points), pin("b", T::Points)}, {points()},
@@ -269,9 +275,15 @@ private:
     std::unordered_map<CellKey, std::vector<std::size_t>, CellHash> cells_;
 };
 
-struct PositionsOf {
+// Where a point is for Self Prune and Difference: as is, or flattened onto y = 0 when they
+// measure across the ground (ADR-2698).
+[[nodiscard]] Vec3 spacing_position(const Vec3& p, bool across_ground) noexcept {
+    return across_ground ? Vec3{p.x, 0.0f, p.z} : p;
+}
+struct SpacingPositionsOf {
     const Points& pts;
-    Vec3 operator[](std::size_t i) const { return pts[i].position; }
+    bool across_ground;
+    Vec3 operator[](std::size_t i) const { return spacing_position(pts[i].position, across_ground); }
 };
 
 // ---- evaluation ----
@@ -959,6 +971,7 @@ private:
 
     Points self_prune(const GraphNode& n) {
         const float r = number(n, "radius");
+        const bool ground = literal(n, "across_ground").as_bool(false);
         Points in = input(n, "points");
         std::vector<std::size_t> order(in.size());
         std::iota(order.begin(), order.end(), std::size_t{0});
@@ -969,9 +982,9 @@ private:
         std::vector<Vec3> positions(in.size());
         std::vector<bool> keep(in.size(), false);
         for (std::size_t i : order) {
-            positions[i] = in[i].position;
-            if (kept.any_within(in[i].position, positions)) continue;
-            kept.insert(in[i].position, i);
+            positions[i] = spacing_position(in[i].position, ground);
+            if (kept.any_within(positions[i], positions)) continue;
+            kept.insert(positions[i], i);
             keep[i] = true;
         }
         Points out;
@@ -984,12 +997,14 @@ private:
         const float r = number(n, "radius");
         Points in = input(n, "points");
         const Points ex = input(n, "exclude");
+        const bool ground = literal(n, "across_ground").as_bool(false);
         SpatialHash hash(r);
-        for (std::size_t i = 0; i < ex.size(); ++i) hash.insert(ex[i].position, i);
-        const PositionsOf positions{ex};
+        const SpacingPositionsOf positions{ex, ground};
+        for (std::size_t i = 0; i < ex.size(); ++i)
+            hash.insert(positions[i], i);
         Points out;
         for (ProceduralPoint& p : in)
-            if (!hash.any_within(p.position, positions)) out.push_back(p);
+            if (!hash.any_within(spacing_position(p.position, ground), positions)) out.push_back(p);
         return out;
     }
 
