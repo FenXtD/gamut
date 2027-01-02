@@ -1012,6 +1012,10 @@ diffused over its own mesh, so the cloth bridging the crease deforms as one piec
 
 ![T pose, winter and casual tops: before ADR-1702 (first and third) and after (second and fourth)](images/mimic/armpit_spikes_before_after.jpg)
 
+### Reference-sheet outfit
+
+The `summer` outfit preset (ADR-2631) is the benchmark outfit from the GAMUT reference sheet: briefs, white ankle socks, white laced sneakers, a `camisole` (level front edge, two spaghetti straps, a bow at the centre front) and a 28-pleat charcoal `tartan` skirt. Wear lines take `pleats N`, `pleat_depth`, `box`, `strap`, `bow`, `sole` and `laces`. Pleats are geometry on the skinned skirt and are not simulated, and the camisole hugs the torso more closely than the loose garment in the sheet.
+
 ### Skirts, dresses and robes
 
 `wear skirt`, `wear dress` and `wear robe` (ADR-2430) hang below the hips. Their lower part is not cut
@@ -1220,6 +1224,8 @@ photo_fit photo.landmarks preset=average_female drop=mouthPucker > face.gbody   
 mimic_look gbody=face.gbody yaw=11 pitch=14 roll=-13 out=fit.png   # the pose photo_fit prints
 python3 tools/anatomy/fit/likeness.py photo.landmarks fit.landmarks  # % of eye spacing per region
 ```
+
+`photo_fit gnm=N` also fits the first N GNM head identity components (ADR-1138) next to the face shapes, with `gnm_prior=` and `identity_prior=` weighting their pull toward zero. Landmark RMS stops discriminating at about 2 % of eye spacing: designs that plainly look like different people score within 0.2 % of each other. `tools/anatomy/benchmark/reference_sheet/likeness_bench.py` therefore reports ArcFace identity similarity and measured facial ratios per reference tile as well (docs/MIMIC_ASSESSMENT.md).
 
 The landmark table (`src/mimic_landmarks.inc`) is regenerated with `tools/anatomy/fit/bake_landmarks.py` when the head topology changes. Landmarks only constrain shape; skin, eyes, makeup and hair come from the look.
 

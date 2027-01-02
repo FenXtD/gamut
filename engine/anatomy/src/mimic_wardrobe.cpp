@@ -118,6 +118,7 @@ constexpr Cut kCuts[kGarmentCount] = {
     {Kind::Skirt, 0, 0, 0.09f, 0},           // Skirt (the tube alone, from the waist)
     {Kind::Top, 0.04f, 0, 0.12f, 0},         // Dress (sleeveless bodice + tube)
     {Kind::Top, 0.05f, 0.95f, 0.10f, 0},     // Robe (long-sleeve bodice + tube)
+    {Kind::Top, 0.07f, 0, 0.19f, 0},         // Camisole (ADR-2631: level front edge `neck` below the neck, straps built)
 };
 
 // Skirts, dresses and robes (ADR-2430): the hanging tube under the waist. `hem` is a fraction of
@@ -158,6 +159,7 @@ constexpr GarmentInfo kGarments[kGarmentCount] = {
     {"skirt", "Skirt", "bottom", Fabric::Cotton, {0.10f, 0.11f, 0.16f}, 2, 6.0f, 1.0f, 20},
     {"dress", "Dress", "top", Fabric::Jersey, {0.42f, 0.10f, 0.14f}, 3, 4.0f, 0.9f, 18},
     {"robe", "Robe", "outer", Fabric::Fleece, {0.55f, 0.50f, 0.62f}, 6, 8.0f, 1.6f, 24},
+    {"camisole", "Camisole", "top", Fabric::Jersey, {0.80f, 0.78f, 0.76f}, 2, 2.0f, 0.7f, 10},
 };
 
 // Drape (ADR-1700): which garments settle under gravity and how much slack their pattern has
@@ -173,6 +175,7 @@ DrapeSpec drape_spec(Garment g, Fabric fab) {
     DrapeSpec d;
     switch (g) {
     case Garment::Tank: d = {true, 0, 0.5f, 0.025f, 0, 0, 0, 0, 0, 0, 0, false, false}; break;
+    case Garment::Camisole: d = {true, 0, 0.5f, 0.02f, 0, 0, 0, 0, 0, 0, 0, false, false}; break;
     case Garment::TShirt: d = {true, 0, 0.5f, 0.03f, 0, 0.10f, 0, 0, 0, 0, 0, false, false}; break;
     case Garment::LongSleeve: d = {true, 0, 0.5f, 0.03f, 0, 0.06f, 0.10f, 0.04f, 0, 0, 0, false, true}; break;
     case Garment::Sweatshirt: d = {true, 0, 0.5f, 0.04f, 0.05f, 0.08f, 0.14f, 0.05f, 0.12f, 0, 0, true, true}; break;
@@ -183,7 +186,7 @@ DrapeSpec drape_spec(Garment g, Fabric fab) {
     default: break;
     }
     // Bending compliance (XPBD, per unit mass and substep squared): higher folds more easily.
-    constexpr float kBend[kFabricCount] = {3.0f, 1.2f, 0.5f, 1.0f, 2.5f, 0.2f, 0.2f, 0.4f};
+    constexpr float kBend[kFabricCount] = {3.0f, 1.2f, 0.5f, 1.0f, 2.5f, 0.2f, 0.2f, 0.4f, 0.7f};
     d.bend = kBend[std::size_t(fab)];
     return d;
 }
@@ -204,11 +207,11 @@ float bridge_radius(Kind kind, Fabric fab) {
     case Kind::Shoes: r = 0.03f; break;
     default: return 0;
     }
-    constexpr float kStiff[kFabricCount] = {1.0f, 1.1f, 1.25f, 1.15f, 0.8f, 1.4f, 1.0f, 1.3f};
+    constexpr float kStiff[kFabricCount] = {1.0f, 1.1f, 1.25f, 1.15f, 0.8f, 1.4f, 1.0f, 1.3f, 1.2f};
     return r * kStiff[std::size_t(fab)];
 }
 
-constexpr std::string_view kFabricNames[kFabricCount] = {"jersey", "cotton", "denim", "fleece", "rib", "leather", "rubber", "canvas"};
+constexpr std::string_view kFabricNames[kFabricCount] = {"jersey", "cotton", "denim", "fleece", "rib", "leather", "rubber", "canvas", "tartan"};
 
 // ---- Per-point body coordinates -----------------------------------------------------------
 
@@ -425,6 +428,8 @@ struct Fit {
     std::array<float, 2> sleeve_s{}, top_y{};
     std::array<float, 2> leg_hem_y{};
     float plunge{0}, open{-1}, band_y{0}, band_w{0}, strap_x{0}, cuff_s{0}, collar{0}, halter{0};
+    bool cami{false};         // camisole (ADR-2631): a level upper edge, front and back, no shoulders
+    float cami_back_drop{0};  // the back edge's drop below the neck joint (the front's is neck_drop)
 };
 
 Fit fit_for(Garment g, const GarmentOptions& o, const Landmarks& L) {
@@ -446,6 +451,12 @@ Fit fit_for(Garment g, const GarmentOptions& o, const Landmarks& L) {
         f.open = o.open ? std::clamp(*o.open, 0.0f, 0.25f) : -1.0f;
         f.collar = std::clamp(o.collar.value_or(0.0f), 0.0f, 0.15f);
         f.halter = std::clamp(o.halter.value_or(0.0f), 0.0f, 0.06f);
+        if (g == Garment::Camisole) {
+            f.cami = true;
+            f.halter = 0;
+            f.cami_back_drop = std::max(f.neck_drop + 0.06f * U, 0.34f * U);
+            f.strap_x = 0.072f * k;
+        }
         break;
     case Kind::Band:
         f.band_y = L.hips_y + std::clamp(o.at.value_or(0.0f), -0.5f, 1.2f) * U;
@@ -497,8 +508,17 @@ float neckline(const Fit& f, const Landmarks& L, const Coords& c) {
 // The neckline term of a top's coverage: below the neckline height, or (at the sides and back)
 // outside a collar ring round the neck, so the shoulders stay covered on bodies whose shoulder
 // line rises near the neck joint's height.
+// Camisole upper edge (ADR-2631): level across the front at the neckline drop with a shallow scoop at
+// the centre (where the bow sits), falling to a lower level across the back.
+float cami_edge(const Fit& f, const Landmarks& L, const Coords& c) {
+    const float k = L.U / 0.59f;
+    const float wf = smooth01(-0.55f, 0.55f, c.neck_front);
+    const float scoop = 0.018f * k * std::max(0.0f, 1.0f - std::abs(c.x) / (0.07f * k)) * smooth01(0.3f, 0.8f, c.neck_front);
+    return L.neck_y - (f.neck_drop * wf + f.cami_back_drop * (1 - wf)) - scoop;
+}
 float neck_term(const Fit& f, const Landmarks& L, const Coords& c) {
     const float k = L.U / 0.59f;
+    if (f.cami) return cami_edge(f, L, c) - c.y;
     if (f.halter > 0) {
         // Halter (ADR-0774): the upper edge is level all round at the neckline drop, dipping into the
         // plunge's V at the centre front; above it only two straps remain on the front, running from
@@ -886,6 +906,29 @@ Sample fabric_sample(Fabric f, float u, float v) {
         const float h = over ? std::sin(fx * kPi) * (0.6f + 0.4f * std::sin(fy * kPi)) : std::sin(fy * kPi) * (0.6f + 0.4f * std::sin(fx * kPi));
         return {h, 0.88f + 0.12f * h + 0.04f * (fbm(u, v, 16, 45) - 0.5f), 0.85f};
     }
+    case Fabric::Tartan: { // ADR-2631: 2/2 twill woven in a sett of light and dark stripes, the same in warp and weft
+        const float N = 64;
+        const float x = u * N, y = v * N;
+        const int i = int(std::floor(x)), j = int(std::floor(y));
+        const float fx = x - float(i), fy = y - float(j);
+        const bool warp_over = ((i - j) % 4 + 4) % 4 < 2;
+        // The sett over one 5 cm tile: ground, a wide dark band with a light over-check, a pin line.
+        const auto sett = [](float t) {
+            t -= std::floor(t);
+            if (t < 0.30f) return 0.78f;
+            if (t < 0.52f) return 0.50f;
+            if (t < 0.56f) return 1.00f;
+            if (t < 0.78f) return 0.50f;
+            if (t < 0.80f) return 0.95f;
+            return 0.78f;
+        };
+        // Threads are dyed whole: each thread takes the stripe at its own centre.
+        const float warp_c = sett((float(i) + 0.5f) / N), weft_c = sett((float(j) + 0.5f) / N);
+        const float thread = warp_over ? std::sin(fx * kPi) : std::sin(fy * kPi);
+        const float h = 0.35f + 0.65f * thread;
+        const float a = (warp_over ? warp_c : weft_c) * (0.86f + 0.14f * h) + 0.04f * (fbm(u, v, 16, 53) - 0.5f);
+        return {h, std::min(a, 1.0f), 0.84f};
+    }
     }
     return {0.5f, 1.0f, 0.8f};
 }
@@ -943,6 +986,7 @@ std::span<const std::string_view> fabric_names() noexcept { return kFabricNames;
 namespace {
 constexpr OutfitPreset kOutfits[] = {
     {"casual", "Casual"}, {"athletic", "Athletic"}, {"winter", "Winter"}, {"office", "Office"}, {"base", "Base layer"},
+    {"summer", "Summer (camisole, pleated skirt)"},
 };
 GarmentOptions item(Garment g, std::array<float, 3> color = {-1, -1, -1}) {
     GarmentOptions o;
@@ -969,6 +1013,12 @@ Outfit outfit_preset(std::string_view id) {
                    item(Garment::Trousers, {0.07f, 0.075f, 0.09f}), item(Garment::LongSleeve, {0.72f, 0.76f, 0.80f})};
     else if (id == "base")
         o.items = {item(Garment::Briefs), item(Garment::Tank)};
+    else if (id == "summer") { // ADR-2631: the MIMIC reference-sheet outfit
+        GarmentOptions skirt = item(Garment::Skirt, {0.13f, 0.13f, 0.14f});
+        skirt.fabric = int(Fabric::Tartan), skirt.hem = 0.30f, skirt.flare = 0.32f, skirt.pleats = 28, skirt.pleat_depth = 0.016f;
+        o.items = {item(Garment::Briefs), item(Garment::AnkleSocks, {0.85f, 0.85f, 0.84f}), item(Garment::Sneakers, {0.86f, 0.86f, 0.85f}),
+                   item(Garment::Camisole), skirt}; // tucked in: the waistband covers the camisole hem
+    }
     return o;
 }
 
@@ -993,6 +1043,9 @@ constexpr std::pair<std::string_view, std::optional<float> GarmentOptions::*> kC
     {"width", &GarmentOptions::width},   {"offset", &GarmentOptions::offset}, {"gloss", &GarmentOptions::gloss},
     {"collar", &GarmentOptions::collar}, {"halter", &GarmentOptions::halter}, {"buckle", &GarmentOptions::buckle},
     {"drape", &GarmentOptions::drape},   {"flare", &GarmentOptions::flare},
+    {"pleats", &GarmentOptions::pleats}, {"pleat_depth", &GarmentOptions::pleat_depth}, {"box", &GarmentOptions::box},
+    {"strap", &GarmentOptions::strap},   {"bow", &GarmentOptions::bow},       {"sole", &GarmentOptions::sole},
+    {"laces", &GarmentOptions::laces},
 };
 
 std::string write_outfit(const Outfit& outfit) {
@@ -1240,7 +1293,7 @@ bool dress(Body& body, const Outfit& outfit, DressStats* stats) {
         clip(m, [](const GVert& g) { return g.c.w_arm[1] - 0.5f; }, false, 2);
         clip(m, [](const GVert& g) { return g.c.w_leg[0] - 0.5f; }, false, 4);
         clip(m, [](const GVert& g) { return g.c.w_leg[1] - 0.5f; }, false, 8);
-        const float sole_top = L.floor_y + 0.016f * L.U / 0.59f;
+        const float sole_top = L.floor_y + std::clamp(o.sole.value_or(0.016f), 0.008f, 0.06f) * L.U / 0.59f; // ADR-2631: `sole`
         if (cut.kind == Kind::Shoes) clip(m, [&](const GVert& g) { return sole_top - g.c.y; }, false, 16);
         // Keep only the vertices the garment's triangles use (the mesh started as every skin point).
         {
@@ -1503,12 +1556,170 @@ bool dress(Body& body, const Outfit& outfit, DressStats* stats) {
                 }
             }
         }
+        // Hang from the bust (ADR-2631): the same bridging in vertical columns. Per 1 cm column of the
+        // front, the shell is lifted forward onto the column's upper convex hull in (y, z), so below
+        // the bust it falls straight to the waist instead of following the skin into the
+        // inframammary fold (where the drape then creased it into pointed flaps).
+        if (cut.kind == Kind::Top) {
+            const float strength = fabric == Fabric::Rib ? 0.75f : 0.9f;
+            std::unordered_map<int, std::vector<std::uint32_t>> cols;
+            for (std::size_t i = 0; i < nv; ++i) {
+                const float y = P[i].y;
+                if (y < L.spine_y || y > L.neck_y || N0[i].z < 0.3f || std::fabs(P[i].x - L.neck.x) > 0.2f) continue;
+                if (m.v[i].c.w_arm[0] + m.v[i].c.w_arm[1] > 0.3f) continue;
+                cols[int(std::floor(P[i].x / 0.01f))].push_back(std::uint32_t(i));
+            }
+            std::vector<std::uint32_t> hull;
+            std::vector<float> dz(nv, 0.0f), dz2(nv);
+            for (auto& [bin, ids] : cols) {
+                std::sort(ids.begin(), ids.end(), [&](std::uint32_t a, std::uint32_t b) { return P[a].y < P[b].y; });
+                hull.clear();
+                for (const std::uint32_t c : ids) {
+                    while (hull.size() >= 2) {
+                        const Vec3 a = P[hull[hull.size() - 2]], b = P[hull.back()], q = P[c];
+                        if ((b.y - a.y) * (q.z - a.z) - (b.z - a.z) * (q.y - a.y) >= 0) hull.pop_back();
+                        else break;
+                    }
+                    hull.push_back(c);
+                }
+                std::size_t h = 0;
+                for (const std::uint32_t i : ids) {
+                    Vec3& pq = P[i];
+                    while (h + 1 < hull.size() && P[hull[h + 1]].y < pq.y) ++h;
+                    if (h + 1 >= hull.size()) continue;
+                    const Vec3 a = P[hull[h]], b = P[hull[h + 1]];
+                    const float t = std::clamp((pq.y - a.y) / std::max(b.y - a.y, 1e-6f), 0.0f, 1.0f);
+                    const float hz = a.z + (b.z - a.z) * t;
+                    if (hz > pq.z) dz[i] = std::min((hz - pq.z) * strength, 0.06f);
+                }
+            }
+            // Adjacent columns lift by different amounts; spread the lift over the surface (the
+            // result stays outward, and the collision below restores clearance where it shrank).
+            for (int it = 0; it < 4; ++it) {
+                for (std::size_t i = 0; i < nv; ++i) {
+                    float sum = dz[i];
+                    for (const std::uint32_t j : adj[i]) sum += dz[j];
+                    dz2[i] = sum / float(adj[i].size() + 1);
+                }
+                std::swap(dz, dz2);
+            }
+            for (std::size_t i = 0; i < nv; ++i) P[i].z += dz[i];
+        }
+        // Shoe last (ADR-2631): a shoe upper is a smooth convex shell over the foot, not a skin that
+        // follows the toes. Three slicings push the upper outwards onto convex hulls: horizontal
+        // slices (x, z) over the side-facing fabric bridge the gaps between the toes and the arch;
+        // sagittal (z, y) and coronal (x, y) slices over the top-facing fabric lift it onto the
+        // upper hull of the toe ridges. Each push is outward only and capped, then the shell is
+        // faired and collided as before. (The rolling ball used before lifted the upper along
+        // smoothed normals that turn sideways at the sole line and threw a 3 cm flap off the
+        // inside of each forefoot.)
+        if (cut.kind == Kind::Shoes) {
+            const float k = L.U / 0.59f, cap = 0.025f * k, bin = 0.006f * k;
+            const auto upper = [&](std::size_t i) { return m.v[i].c.y >= sole_top + 0.002f * k; };
+            using Key = std::int64_t;
+            const auto key = [](int side, int b) { return Key(side) << 32 | Key(std::uint32_t(b)); };
+            // Full 2D hull (Andrew's monotone chain), counter-clockwise.
+            const auto hull2 = [](std::vector<std::array<float, 2>> p) {
+                std::sort(p.begin(), p.end());
+                if (p.size() < 3) return p;
+                std::vector<std::array<float, 2>> h(2 * p.size());
+                std::size_t n = 0;
+                const auto cr = [](const auto& z, const auto& a, const auto& b) { return (a[0] - z[0]) * (b[1] - z[1]) - (a[1] - z[1]) * (b[0] - z[0]); };
+                for (std::size_t i = 0; i < p.size(); ++i) {
+                    while (n >= 2 && cr(h[n - 2], h[n - 1], p[i]) <= 0) --n;
+                    h[n++] = p[i];
+                }
+                for (std::size_t i = p.size() - 1, t = n + 1; i-- > 0;) {
+                    while (n >= t && cr(h[n - 2], h[n - 1], p[i]) <= 0) --n;
+                    h[n++] = p[i];
+                }
+                h.resize(n - 1);
+                return h;
+            };
+            // Horizontal slices: radial push from the hull's centroid onto the hull.
+            {
+                std::unordered_map<Key, std::vector<std::uint32_t>> slices;
+                for (std::size_t i = 0; i < nv; ++i)
+                    if (upper(i) && std::abs(N0[i].y) < 0.6f)
+                        slices[key(P[i].x > L.neck.x ? 1 : 0, int(std::floor(P[i].y / bin)))].push_back(std::uint32_t(i));
+                for (const auto& [kk, ids] : slices) {
+                    if (ids.size() < 6) continue;
+                    std::vector<std::array<float, 2>> q;
+                    for (const std::uint32_t i : ids) q.push_back({P[i].x, P[i].z});
+                    const auto h = hull2(q);
+                    if (h.size() < 3) continue;
+                    float cx = 0, cz = 0;
+                    for (const auto& v : h) cx += v[0], cz += v[1];
+                    cx /= float(h.size()), cz /= float(h.size());
+                    for (const std::uint32_t i : ids) {
+                        const float dx = P[i].x - cx, dz = P[i].z - cz;
+                        float best = 1e30f;
+                        for (std::size_t e = 0; e < h.size(); ++e) { // ray (c + t d) against edge a-b
+                            const auto& a = h[e];
+                            const auto& b = h[(e + 1) % h.size()];
+                            const float ex = b[0] - a[0], ez = b[1] - a[1];
+                            const float den = dx * ez - dz * ex;
+                            if (std::abs(den) < 1e-12f) continue;
+                            const float t = ((a[0] - cx) * ez - (a[1] - cz) * ex) / den;
+                            const float u = ((a[0] - cx) * dz - (a[1] - cz) * dx) / den;
+                            if (t > 0 && u >= -1e-4f && u <= 1 + 1e-4f) best = std::min(best, t);
+                        }
+                        if (best <= 1 || best > 1e29f) continue;
+                        const float push = std::min(std::hypot(dx, dz) * (best - 1), cap);
+                        const float len = std::max(std::hypot(dx, dz), 1e-6f);
+                        P[i].x += dx / len * push, P[i].z += dz / len * push;
+                    }
+                }
+            }
+            // Vertical slices over the top-facing fabric: lift onto the upper hull of (u, y).
+            for (int axis = 0; axis < 2; ++axis) { // 0: sagittal (bins in x, u = z); 1: coronal (bins in z, u = x)
+                std::unordered_map<Key, std::vector<std::uint32_t>> slices;
+                for (std::size_t i = 0; i < nv; ++i)
+                    if (upper(i) && N0[i].y > 0.3f)
+                        slices[key(P[i].x > L.neck.x ? 1 : 0, int(std::floor((axis == 0 ? P[i].x : P[i].z) / bin)))].push_back(std::uint32_t(i));
+                const auto U = [&](std::uint32_t i) { return axis == 0 ? P[i].z : P[i].x; };
+                for (auto& [kk, ids] : slices) {
+                    if (ids.size() < 3) continue;
+                    std::sort(ids.begin(), ids.end(), [&](std::uint32_t a, std::uint32_t b) { return U(a) < U(b); });
+                    std::vector<std::uint32_t> h;
+                    for (const std::uint32_t c : ids) {
+                        while (h.size() >= 2) {
+                            const std::uint32_t a = h[h.size() - 2], b = h.back();
+                            if ((U(b) - U(a)) * (P[c].y - P[a].y) - (P[b].y - P[a].y) * (U(c) - U(a)) >= 0) h.pop_back();
+                            else break;
+                        }
+                        h.push_back(c);
+                    }
+                    std::size_t s = 0;
+                    for (const std::uint32_t i : ids) {
+                        while (s + 1 < h.size() && U(h[s + 1]) < U(i)) ++s;
+                        if (s + 1 >= h.size()) continue;
+                        const std::uint32_t a = h[s], b = h[s + 1];
+                        const float t = std::clamp((U(i) - U(a)) / std::max(U(b) - U(a), 1e-6f), 0.0f, 1.0f);
+                        const float hy = P[a].y + (P[b].y - P[a].y) * t;
+                        if (hy > P[i].y) P[i].y += std::min(hy - P[i].y, cap);
+                    }
+                }
+            }
+            // Fair the pushed shell (full Laplacian over the upper, which the collision undoes
+            // wherever it would cut into the foot).
+            for (int it = 0; it < 6; ++it) {
+                for (std::size_t i = 0; i < nv; ++i) {
+                    next[i] = P[i];
+                    if (!upper(i) || boundary[i] || adj[i].empty()) continue;
+                    Vec3 avg{};
+                    for (const std::uint32_t j : adj[i]) avg = avg + P[j];
+                    next[i] = P[i] + (avg * (1.0f / float(adj[i].size())) - P[i]) * 0.5f;
+                }
+                std::swap(P, next);
+            }
+        }
         // Rolling-ball bridging (ADR-1700): cloth spans any hollow of the body narrower than the
         // fabric can follow (the navel, the cleavage, the gluteal cleft, the groin crease, the
         // small of the back, the gaps between toes). The shell is lifted along its smoothed normal
         // until a ball of radius R resting on it there touches no skin: the morphological closing
         // of the body at the garment's scale. R grows with the fabric's stiffness and looseness.
-        if (const float R = bridge_radius(cut.kind, fabric) * (L.U / 0.59f); R > 0) {
+        if (const float R = cut.kind == Kind::Shoes ? 0.0f : bridge_radius(cut.kind, fabric) * (L.U / 0.59f); R > 0) {
             std::vector<Vec3> nb(N0), nb_next(nv);
             for (int it = 0; it < 4; ++it) {
                 for (std::size_t i = 0; i < nv; ++i) {
@@ -1982,7 +2193,9 @@ bool dress(Body& body, const Outfit& outfit, DressStats* stats) {
             const float y_hem = L.hips_y - t_hem * (L.hips_y - ankle_y);
             const float cx = L.hips.x, cz = L.hips.z;
             const int side_l = L.knee[0].x >= L.hips.x ? 1 : -1; // +x side of the left leg
-            constexpr int M = 72;
+            // Pleats (ADR-2631): eight columns per pleat, so each fold has a sloped face and a sharp return.
+            const int n_pleats = o.pleats ? int(std::lround(std::clamp(*o.pleats, 8.0f, 64.0f))) : 0;
+            const int M = n_pleats > 0 ? std::max(72, n_pleats * 8) : 72;
             const int R = std::max(3, int(std::ceil((y_top - y_hem) / (0.015f * k))) + 1);
             // Points to wrap: skin (not arms or hands) and garments already on, binned by height.
             const float band = 0.6f * (y_top - y_hem) / float(R - 1) + 0.004f;
@@ -2000,7 +2213,7 @@ bool dress(Body& body, const Outfit& outfit, DressStats* stats) {
             for (std::size_t i = 0; i < nv; ++i)
                 if (m.v[i].c.w_arm[0] + m.v[i].c.w_arm[1] < 0.3f) bin(P[i]);
             // Radius of each ring's hull along M directions about the hip axis.
-            std::vector<std::array<float, M>> rad(static_cast<std::size_t>(R));
+            std::vector<std::vector<float>> rad(static_cast<std::size_t>(R), std::vector<float>(std::size_t(M), 0.0f));
             for (int r = 0; r < R; ++r) {
                 auto pts = slab[std::size_t(r)];
                 std::sort(pts.begin(), pts.end());
@@ -2043,13 +2256,39 @@ bool dress(Body& body, const Outfit& outfit, DressStats* stats) {
                 }
             for (int pass = 0; pass < 6; ++pass) // round the hull's corners, never moving inward
                 for (int r = 0; r < R; ++r) {
-                    std::array<float, M> nx{};
+                    std::vector<float> nx(std::size_t(M), 0.0f);
                     for (int j = 0; j < M; ++j)
                         nx[std::size_t(j)] = std::max(rad[std::size_t(r)][std::size_t(j)],
                                                       0.25f * rad[std::size_t(r)][std::size_t((j + M - 1) % M)] + 0.5f * rad[std::size_t(r)][std::size_t(j)] +
                                                           0.25f * rad[std::size_t(r)][std::size_t((j + 1) % M)]);
                     rad[std::size_t(r)] = nx;
                 }
+            // Fold the pleats in: every radius only grows, so the inner folds still clear the body.
+            // Knife pleats are a sawtooth (a sloped face out to the fold, then a sharp return under
+            // the next pleat); box pleats a symmetric trapezoid. The top is stitched down (no fold
+            // at the waistband), opening over the first 9 cm, and the pleats deepen a little
+            // towards the hem as the flare gives them room.
+            if (n_pleats > 0) {
+                const float depth = std::clamp(o.pleat_depth.value_or(0.014f), 0.004f, 0.04f) * k;
+                const bool box_p = o.box.value_or(0.0f) > 0.5f;
+                const int per = M / n_pleats;
+                for (int r = 0; r < R; ++r) {
+                    const float drop = dy * float(r);
+                    const float open = smooth01(0.0f, 0.09f * k, drop) * (1.0f + 0.4f * drop / std::max(y_top - y_hem, 1e-3f));
+                    for (int j = 0; j < M; ++j) {
+                        const int q = j % per;
+                        float prof;
+                        if (box_p) {
+                            const float t = float(q) / float(per);
+                            prof = std::clamp(std::min(t, 1.0f - t) * 5.0f, 0.0f, 1.0f);
+                        } else {
+                            prof = float(q) / float(per - 1);
+                        }
+                        rad[std::size_t(r)][std::size_t(j)] += depth * open * prof;
+                    }
+                }
+                st.pleats += std::uint32_t(n_pleats);
+            }
             const auto radius_at = [&](int r, float th) {
                 float u = th / (2 * kPi) * float(M);
                 u -= std::floor(u / float(M)) * float(M);
@@ -2083,7 +2322,7 @@ bool dress(Body& body, const Outfit& outfit, DressStats* stats) {
                 return std::pair{best, std::sqrt(bd)};
             };
             const int jul[2] = {jindex(body, "UpperLeg.L"), jindex(body, "UpperLeg.R")};
-            std::array<std::size_t, M> top_src{};
+            std::vector<std::size_t> top_src(std::size_t(M), 0);
             for (int j = 0; j < M; ++j) {
                 const float th = 2 * kPi * float(j) / float(M), r0 = rad[0][std::size_t(j)];
                 top_src[std::size_t(j)] = nearest_skin({cx + r0 * std::cos(th), y_top, cz + r0 * std::sin(th)}, -1).first;
@@ -2310,6 +2549,7 @@ bool dress(Body& body, const Outfit& outfit, DressStats* stats) {
         sole.name = part.name + "_sole";
         sole.base_color = {0.92f, 0.91f, 0.88f, 1.0f};
         if (o.type == Garment::Boots) sole.base_color = {0.05f, 0.045f, 0.04f, 1.0f};
+        if (o.type == Garment::Sneakers) sole.base_color = {0.93f, 0.92f, 0.90f, 1.0f};
         sole.roughness = 1.0f;
         std::unordered_map<std::uint64_t, std::uint32_t> rv;
         std::vector<std::uint32_t> idx_main, idx_sole;
@@ -2438,6 +2678,298 @@ bool dress(Body& body, const Outfit& outfit, DressStats* stats) {
         };
         push_part(part, idx_main, fabric);
         push_part(sole, idx_sole, Fabric::Rubber);
+        // Swept trims (ADR-2631): camisole spaghetti straps and bow, shoe laces. Each is a sweep of an
+        // elliptical section along a centre line, capped at both ends, skinned per centre-line point.
+        {
+            const auto add_v = [&](Vec3 p, Vec3 n, std::array<float, 2> uv, const std::array<float, kJ>& w, std::uint32_t corr) {
+                std::array<std::pair<float, std::uint8_t>, 4> top{};
+                for (std::size_t j = 0; j < kJ; ++j) {
+                    if (w[j] <= top[3].first) continue;
+                    top[3] = {w[j], std::uint8_t(j)};
+                    std::sort(top.begin(), top.end(), [](auto a, auto b) { return a.first > b.first; });
+                }
+                float sum = 0;
+                for (const auto& [ww, j] : top) sum += ww;
+                SkinJoints js{};
+                SkinWeights ws{};
+                for (std::size_t q = 0; q < 4 && q < js.size(); ++q) {
+                    js[q] = top[q].first > 0 ? top[q].second : 0;
+                    ws[q] = sum > 0 ? top[q].first / sum : (q == 0 ? 1.0f : 0.0f);
+                }
+                const auto id = std::uint32_t(body.positions.size());
+                body.positions.push_back(p);
+                body.normals.push_back(n);
+                body.uvs.push_back(uv);
+                body.skin_joints.push_back(js);
+                body.skin_weights.push_back(ws);
+                body.corrective_source.push_back(corr);
+                return id;
+            };
+            struct SweepPt {
+                Vec3 p, n;        // centre and the section's thin axis (away from the surface)
+                float a, b;       // half width (across) and half thickness (along n)
+                const std::array<float, kJ>* w;
+                std::uint32_t corr;
+            };
+            const auto sweep = [&](std::vector<std::uint32_t>& idx, const std::vector<SweepPt>& pts, int sides) {
+                const std::size_t np = pts.size();
+                if (np < 2) return;
+                const auto base = std::uint32_t(body.positions.size());
+                float arc = 0;
+                for (std::size_t i = 0; i < np; ++i) {
+                    if (i > 0) arc += math::length(pts[i].p - pts[i - 1].p);
+                    const Vec3 tg = unit_or(pts[std::min(i + 1, np - 1)].p - pts[i > 0 ? i - 1 : 0].p, Vec3{1, 0, 0});
+                    const Vec3 across = unit_or(math::cross(tg, pts[i].n), Vec3{1, 0, 0});
+                    const Vec3 nn = unit_or(math::cross(across, tg), pts[i].n);
+                    const float a = std::max(pts[i].a, 1e-4f), b = std::max(pts[i].b, 1e-4f);
+                    for (int k = 0; k < sides; ++k) {
+                        const float th = 2 * kPi * float(k) / float(sides);
+                        const float c = std::cos(th), s = std::sin(th);
+                        add_v(pts[i].p + across * (a * c) + nn * (b * s), unit_or(across * (c / a) + nn * (s / b), nn),
+                              {float(k) / float(sides) * 2.0f * (a + b) / kTile, arc / kTile}, *pts[i].w, pts[i].corr);
+                    }
+                }
+                for (std::size_t i = 0; i + 1 < np; ++i) {
+                    const auto r0 = base + std::uint32_t(i * std::size_t(sides)), r1 = r0 + std::uint32_t(sides);
+                    for (int k = 0; k < sides; ++k) {
+                        const auto k0 = std::uint32_t(k), k1 = std::uint32_t((k + 1) % sides);
+                        idx.insert(idx.end(), {r0 + k0, r1 + k0, r1 + k1, r0 + k0, r1 + k1, r0 + k1});
+                    }
+                }
+                for (const std::size_t e : {std::size_t(0), np - 1}) { // caps
+                    const Vec3 tg = unit_or(pts[e].p - pts[e == 0 ? 1 : np - 2].p, Vec3{1, 0, 0});
+                    const auto c = add_v(pts[e].p + tg * (0.3f * std::min(pts[e].a, pts[e].b)), tg, {0, 0}, *pts[e].w, pts[e].corr);
+                    const auto r = base + std::uint32_t(e * std::size_t(sides));
+                    for (int k = 0; k < sides; ++k) {
+                        const auto k0 = r + std::uint32_t(k), k1 = r + std::uint32_t((k + 1) % sides);
+                        if (e == 0) idx.insert(idx.end(), {k1, k0, c});
+                        else idx.insert(idx.end(), {k0, k1, c});
+                    }
+                }
+            };
+            // A spindle (a puffed ribbon fold, pinched at both ends) from a to b, its width in the
+            // plane of `face_n`'s normal: bow loops and tails.
+            const auto spindle = [&](std::vector<std::uint32_t>& idx, Vec3 a, Vec3 b, Vec3 face_n, float wide, float thin, float skew,
+                                     const std::array<float, kJ>& w, std::uint32_t corr) {
+                std::vector<SweepPt> pts;
+                constexpr int kN = 10;
+                for (int i = 0; i <= kN; ++i) {
+                    const float u = float(i) / float(kN);
+                    const float pr = std::pow(std::max(0.0f, std::sin(kPi * std::pow(u, skew))), 0.6f); // sin(pi) < 0 in float
+                    pts.push_back({a + (b - a) * u, face_n, std::max(wide * pr, 0.12f * wide), std::max(thin * pr, 0.25f * thin), &w, corr});
+                }
+                sweep(idx, pts, 10);
+            };
+            const auto nearest_skin_pt = [&](Vec3 q) {
+                std::size_t best = 0;
+                float bd = 1e30f;
+                for (std::size_t i = 0; i < S.pts.size(); ++i) {
+                    const float d = math::dot(S.pts[i].p - q, S.pts[i].p - q);
+                    if (d < bd) bd = d, best = i;
+                }
+                return best;
+            };
+            const float k = L.U / 0.59f;
+            const Vec3 up{0, 1, 0};
+            TriGrid shell_grid(0.012f);
+            for (const GTri& t : m.t) shell_grid.add(P[t.v[0]], P[t.v[1]], P[t.v[2]]);
+            const auto clear_shell = [&](Vec3 q, float r) {
+                for (int it = 0; it < 3; ++it) {
+                    Vec3 nn{};
+                    const float sd = shell_grid.side(q, &nn);
+                    if (sd >= r) break;
+                    q = q + nn * (r - sd);
+                }
+                return q;
+            };
+            if (f.cami) {
+                // Straps: the outer contour of the skin in the sagittal plane at each strap's x, from the
+                // front edge over the shoulder to the back edge, bridging the hollow above the collarbone.
+                std::vector<std::uint32_t> idx_st;
+                const float half_w = 0.5f * std::clamp(o.strap.value_or(0.006f), 0.003f, 0.03f) * k, half_t = 0.0007f;
+                const float yc = L.neck_y - 0.13f * k, zc = L.neck.z;
+                constexpr int NB = 72;
+                const float ph0 = -0.3f * kPi, ph1 = 1.4f * kPi;
+                for (int sd = -1; sd <= 1; sd += 2) {
+                    const float sx = L.neck.x + float(sd) * f.strap_x;
+                    std::array<float, NB> rad{};
+                    rad.fill(-1.0f);
+                    for (const Point& pt : S.pts) {
+                        if (std::abs(pt.p.x - sx) > 0.012f * k || pt.c.w_arm[0] + pt.c.w_arm[1] > 0.3f || pt.c.w_head > 0.3f) continue;
+                        float ph = std::atan2(pt.p.y - yc, pt.p.z - zc);
+                        if (ph < -0.5f * kPi) ph += 2 * kPi;
+                        const int b = int(std::floor((ph - ph0) / (ph1 - ph0) * float(NB)));
+                        if (b < 0 || b >= NB) continue;
+                        rad[std::size_t(b)] = std::max(rad[std::size_t(b)], std::hypot(pt.p.y - yc, pt.p.z - zc));
+                    }
+                    { // The skin is sparse over the back: bridge gaps of up to 10 bins linearly.
+                        int last = -1;
+                        for (int b = 0; b < NB; ++b) {
+                            if (rad[std::size_t(b)] <= 0) continue;
+                            if (last >= 0 && b - last > 1 && b - last <= 10)
+                                for (int q = last + 1; q < b; ++q)
+                                    rad[std::size_t(q)] = rad[std::size_t(last)] + (rad[std::size_t(b)] - rad[std::size_t(last)]) * float(q - last) / float(b - last);
+                            last = b;
+                        }
+                    }
+                    for (int pass = 0; pass < 4; ++pass) // round over hollows (never inward)
+                        for (int b = 1; b + 1 < NB; ++b) {
+                            float& v = rad[std::size_t(b)];
+                            const float l = rad[std::size_t(b - 1)], r = rad[std::size_t(b + 1)];
+                            if (l > 0 && r > 0) v = std::max(v, 0.5f * (l + r));
+                        }
+                    const auto at = [&](int b) {
+                        const float ph = ph0 + (ph1 - ph0) * (float(b) + 0.5f) / float(NB);
+                        const Vec3 d{0, std::sin(ph), std::cos(ph)};
+                        return std::pair{Vec3{sx, yc, zc} + d * rad[std::size_t(b)], d};
+                    };
+                    const auto keep = [&](int b) {
+                        if (rad[std::size_t(b)] <= 0) return false;
+                        const auto [q, d] = at(b);
+                        Coords c{};
+                        c.neck_front = unit_or(Vec3{q.x - L.neck.x, 0, q.z - L.neck.z}, Vec3{0, 0, 1}).z;
+                        c.x = q.x - L.neck.x;
+                        return q.y > cami_edge(f, L, c) - 0.012f * k;
+                    };
+                    int top_b = NB / 2;
+                    for (int b = 0; b < NB; ++b)
+                        if (rad[std::size_t(b)] > 0 && at(b).first.y > at(top_b).first.y) top_b = b;
+                    int b0 = top_b, b1 = top_b;
+                    while (b0 > 0 && keep(b0 - 1)) --b0;
+                    while (b1 + 1 < NB && keep(b1 + 1)) ++b1;
+                    if (b1 - b0 < 4) continue;
+                    std::vector<Vec3> line, dirs;
+                    for (int b = b0; b <= b1; ++b) {
+                        const auto [q, d] = at(b);
+                        line.push_back(q + d * (ease + half_t + 0.0006f)), dirs.push_back(d);
+                    }
+                    for (int it = 0; it < 3; ++it) { // smooth the centre line, ends fixed
+                        std::vector<Vec3> nl = line;
+                        for (std::size_t i = 1; i + 1 < line.size(); ++i) {
+                            const Vec3 avg = (line[i - 1] + line[i + 1]) * 0.5f;
+                            nl[i] = line[i] + (avg - line[i]) * (math::dot(avg - line[i], dirs[i]) > 0 ? 0.5f : 0.2f);
+                        }
+                        line = nl;
+                    }
+                    std::vector<std::size_t> src(line.size());
+                    std::vector<SweepPt> pts;
+                    for (std::size_t i = 0; i < line.size(); ++i) {
+                        const Vec3 q = clear_shell(line[i], half_t + 0.0006f);
+                        src[i] = nearest_skin_pt(q);
+                    }
+                    for (std::size_t i = 0; i < line.size(); ++i) {
+                        const Vec3 q = clear_shell(line[i], half_t + 0.0006f);
+                        pts.push_back({q, dirs[i], half_w, half_t, &S.pts[src[i]].w, S.render_of.size() > src[i] ? S.render_of[src[i]] : ~0u});
+                    }
+                    sweep(idx_st, pts, 8);
+                    ++st.straps;
+                }
+                BodyPart sp = part;
+                sp.name = part.name + "_straps";
+                push_part(sp, idx_st, fabric);
+                // The bow at the centre front of the upper edge.
+                if (const float bw = std::clamp(o.bow.value_or(0.028f), 0.0f, 0.08f) * k; bw > 0.004f) {
+                    std::uint32_t v = ~0u;
+                    float best = 1e9f;
+                    for (std::uint32_t i = 0; i < std::uint32_t(nv); ++i) {
+                        if (!boundary[i] || N[i].z < 0.4f || m.v[i].c.y < f.hem_y + 0.1f * k) continue;
+                        const float sc = std::abs(P[i].x - L.neck.x) - 0.2f * P[i].z;
+                        if (sc < best) best = sc, v = i;
+                    }
+                    if (v != ~0u) {
+                        std::vector<std::uint32_t> idx_b;
+                        const Vec3 n = unit_or(unit_or(N[v], Vec3{0, 0, 1}) + Vec3{0, 0, 1}, Vec3{0, 0, 1});
+                        const Vec3 rt = unit_or(math::cross(up, n), Vec3{1, 0, 0}), up2 = math::cross(n, rt);
+                        const float thin = 0.09f * bw;
+                        const Vec3 q = P[v] - up2 * (0.12f * bw) + n * (thin + 0.0008f);
+                        const auto& w = m.v[v].w;
+                        const std::uint32_t corr = source_of(m.v[v]);
+                        for (int sd = -1; sd <= 1; sd += 2) {
+                            const float s = float(sd);
+                            spindle(idx_b, q + rt * (0.03f * bw * s), q + rt * (0.5f * bw * s) + up2 * (0.07f * bw), n, 0.2f * bw, thin, 0.75f, w, corr);
+                            spindle(idx_b, q, q + rt * (0.2f * bw * s) - up2 * (0.55f * bw), n, 0.07f * bw, 0.35f * thin, 1.0f, w, corr);
+                        }
+                        spindle(idx_b, q - rt * (0.06f * bw) + n * (0.3f * thin), q + rt * (0.06f * bw) + n * (0.3f * thin), n, 0.1f * bw, 1.2f * thin, 1.0f, w, corr);
+                        BodyPart bp = part;
+                        bp.name = part.name + "_bow";
+                        push_part(bp, idx_b, fabric);
+                        ++st.bows;
+                    }
+                }
+            }
+            if (cut.kind == Kind::Shoes && o.laces.value_or(o.type == Garment::Sneakers ? 1.0f : 0.0f) > 0.5f) {
+                // Laces: eyelet pairs either side of the instep's crest from the toe box back to the collar,
+                // criss-crossed, with a bow at the top row.
+                std::vector<std::uint32_t> idx_l;
+                const float r = 0.0014f * k;
+                for (std::size_t s = 0; s < 2; ++s) {
+                    const Vec3 A = L.ankle[s];
+                    const Vec3 fv{L.toe[s].x - A.x, 0, L.toe[s].z - A.z};
+                    const float D = math::length(fv);
+                    if (D < 0.03f) continue;
+                    const Vec3 fwd = fv * (1.0f / D), lat = unit_or(math::cross(up, fwd), Vec3{1, 0, 0});
+                    constexpr int kRows = 6;
+                    std::vector<std::array<Vec3, 2>> eye;
+                    std::vector<std::uint32_t> eye_v;
+                    for (int i = 0; i < kRows; ++i) {
+                        const float d = D * (0.78f - 0.58f * float(i) / float(kRows - 1));
+                        const float e = (0.010f + 0.004f * float(i) / float(kRows - 1)) * k;
+                        std::array<Vec3, 2> pr{};
+                        std::uint32_t vmid = ~0u;
+                        bool ok = true;
+                        for (int side = 0; side < 2 && ok; ++side) {
+                            const float want = side == 0 ? -e : e;
+                            std::uint32_t bv = ~0u;
+                            float bs = -1e9f;
+                            for (std::uint32_t v = 0; v < std::uint32_t(nv); ++v) {
+                                const Vec3 dp = P[v] - A;
+                                if (std::abs(math::dot(dp, fwd) - d) > 0.006f * k || N[v].y < 0.25f || m.v[v].c.y < sole_top + 0.012f * k) continue;
+                                if (m.v[v].c.w_foot[s] + m.v[v].c.w_leg[s] < 0.3f) continue;
+                                const float sc = P[v].y - 3.0f * std::abs(math::dot(dp, lat) - want);
+                                if (sc > bs) bs = sc, bv = v;
+                            }
+                            if (bv == ~0u || std::abs(math::dot(P[bv] - A, lat) - want) > 0.006f * k) ok = false;
+                            else pr[std::size_t(side)] = P[bv] + unit_or(N[bv], up) * (r + 0.0006f), vmid = bv;
+                        }
+                        if (!ok) continue;
+                        eye.push_back(pr), eye_v.push_back(vmid);
+                    }
+                    if (eye.size() < 2) continue;
+                    const auto& w = m.v[eye_v[eye_v.size() / 2]].w;
+                    const std::uint32_t corr = source_of(m.v[eye_v[eye_v.size() / 2]]);
+                    const auto lace = [&](Vec3 a, Vec3 b, float arch) {
+                        std::vector<SweepPt> pts;
+                        constexpr int kS = 8;
+                        for (int q = 0; q <= kS; ++q) {
+                            const float t = float(q) / float(kS);
+                            Vec3 c = a + (b - a) * t + up * (arch * std::sin(kPi * t));
+                            c = clear_shell(c, r + 0.0004f);
+                            pts.push_back({c, up, r, 0.7f * r, &w, corr});
+                        }
+                        sweep(idx_l, pts, 6);
+                    };
+                    lace(eye[0][0], eye[0][1], 0.0f);
+                    for (std::size_t i = 0; i + 1 < eye.size(); ++i) {
+                        lace(eye[i][0], eye[i + 1][1], 0.0f);
+                        lace(eye[i][1], eye[i + 1][0], 1.6f * r); // over the other at the crossing
+                        ++st.lace_rows;
+                    }
+                    // Bow: two loops lying back over the tongue and two short ends.
+                    const Vec3 mtop = (eye.back()[0] + eye.back()[1]) * 0.5f + up * r;
+                    for (int sd = -1; sd <= 1; sd += 2) {
+                        const Vec3 tip = clear_shell(mtop + lat * (float(sd) * 0.020f * k) - fwd * (0.006f * k) + up * (0.002f * k), 2 * r);
+                        spindle(idx_l, mtop, tip, up, 0.0045f * k, 1.2f * r, 0.8f, w, corr);
+                        const Vec3 end = clear_shell(mtop + lat * (float(sd) * 0.008f * k) + fwd * (0.028f * k), 2 * r);
+                        lace(mtop, end, 0.002f * k);
+                    }
+                }
+                BodyPart lp = part;
+                lp.name = part.name + "_laces";
+                lp.base_color = {std::min(part.base_color[0] * 1.04f, 1.0f), std::min(part.base_color[1] * 1.04f, 1.0f),
+                                 std::min(part.base_color[2] * 1.04f, 1.0f), 1.0f};
+                push_part(lp, idx_l, Fabric::Cotton);
+            }
+        }
         // Hardware (ADR-0776): a metal buckle frame with a prong bar on a belt's front (at `offset`), and a
         // slider on each strap 12 cm above its lowest point. Each piece sits on the
         // nearest shell vertex, oriented by its normal and the vertical, and copies its skin weights.

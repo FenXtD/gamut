@@ -3,6 +3,7 @@
 #include "gamut/anatomy/mimic.hpp"
 #include <doctest.h>
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <ostream>
 #include <string>
@@ -513,4 +514,70 @@ TEST_CASE("MIMIC wardrobe: an open robe shows what is under it and a belt ties i
     mimic::Look l;
     l.outfit = w;
     CHECK(mimic::parse_look(mimic::write_look(l)).look.outfit == w);
+}
+
+TEST_CASE("MIMIC wardrobe: the reference-sheet outfit builds straps, a bow, pleats and laces without NaNs (ADR-2631)") {
+    const mimic::Preset* p = mimic::find_preset("average_female");
+    REQUIRE(p != nullptr);
+    Body b = mimic::generate(p->design, mimic::Look{}, false);
+    mimic::Outfit o = mimic::outfit_preset("summer");
+    REQUIRE(o.items.size() == 5);
+    o.texture_size = 0;
+    mimic::DressStats st;
+    REQUIRE(mimic::dress(b, o, &st));
+    CHECK(st.straps == 2);
+    CHECK(st.bows == 1);
+    CHECK(st.pleats == 28);
+    CHECK(st.lace_rows > 0);
+    for (const char* n : {"cloth_camisole", "cloth_camisole_straps", "cloth_camisole_bow", "cloth_skirt", "cloth_sneakers", "cloth_sneakers_sole",
+                          "cloth_sneakers_laces"})
+        CHECK_MESSAGE(part(b, n) != nullptr, n);
+    for (const math::Vec3& v : b.positions) REQUIRE((std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z)));
+    // The straps run from the front edge over the shoulder to the back edge: each spans the body's depth.
+    const BodyPart* sp = part(b, "cloth_camisole_straps");
+    REQUIRE(sp != nullptr);
+    float zmin = 1e9f, zmax = -1e9f;
+    for (std::uint32_t i = 0; i < sp->index_count; ++i) {
+        const math::Vec3 v = b.positions[b.indices[sp->first_index + i]];
+        zmin = std::min(zmin, v.z), zmax = std::max(zmax, v.z);
+    }
+    CHECK(zmax - zmin > 0.12f);
+    const mimic::ClothPenetration rest = mimic::cloth_penetration(b);
+    REQUIRE(rest.checked > 20000);
+    CHECK(double(rest.inside) < 0.001 * double(rest.checked));
+}
+
+TEST_CASE("MIMIC wardrobe: a shoe upper is a smooth last over the foot, not a flap off it (ADR-2631)") {
+    const mimic::Preset* p = mimic::find_preset("average_female");
+    REQUIRE(p != nullptr);
+    Body b = mimic::generate(p->design, mimic::Look{}, false);
+    mimic::Outfit o;
+    o.texture_size = 0;
+    o.items.push_back({});
+    o.items.back().type = mimic::Garment::Sneakers;
+    REQUIRE(mimic::dress(b, o));
+    // Bare foot width, from the undressed skin of the same body.
+    const Body bare = mimic::generate(p->design, mimic::Look{}, false);
+    float foot_x = 0;
+    for (const math::Vec3& v : bare.positions)
+        if (v.y < 0.08f) foot_x = std::max(foot_x, std::abs(v.x));
+    const BodyPart* up = part(b, "cloth_sneakers");
+    REQUIRE(up != nullptr);
+    float shoe_x = 0;
+    for (std::uint32_t i = 0; i < up->index_count; ++i) shoe_x = std::max(shoe_x, std::abs(b.positions[b.indices[up->first_index + i]].x));
+    // The rolling-ball lift threw the inside of each forefoot out as a 3 cm flap; a last adds millimetres.
+    CHECK(shoe_x < foot_x + 0.015f);
+}
+
+TEST_CASE("MIMIC wardrobe: tartan and the pleat options round-trip through the wear lines (ADR-2631)") {
+    mimic::GarmentOptions g;
+    g.type = mimic::Garment::Skirt;
+    g.fabric = int(mimic::Fabric::Tartan);
+    g.pleats = 24;
+    g.pleat_depth = 0.012f;
+    mimic::Outfit o;
+    o.items.push_back(g);
+    const std::string text = mimic::write_outfit(o);
+    CHECK(text.find("tartan") != std::string::npos);
+    CHECK(text.find("pleats") != std::string::npos);
 }

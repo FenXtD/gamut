@@ -3,6 +3,7 @@
 // detect_landmarks.py and prints the result as .gbody text plus expression weights.
 //
 //   photo_fit PHOTO.landmarks [preset=ID | gbody=START.gbody] [slider=NAME:V,...] [iterations=8] [face_limit=1] [no_expr] [overlay=OUT.txt]
+//             [gnm=N (also solve GNM head components 0..N-1, ADR-2625)] [gnm_prior=0.02] [identity_prior=0.02] [face_prior=0.01]
 //
 // `overlay` writes "x y fx fy" per landmark (detected, fitted) for tools/anatomy/fit/overlay.py.
 // Not part of the build; compile like tools/anatomy/review/mimic_look.cpp.
@@ -78,6 +79,10 @@ int main(int argc, char** argv) {
             }
         } else if (k == "iterations") o.iterations = std::atoi(v.c_str());
         else if (k == "face_limit") o.face_limit = std::strtof(v.c_str(), nullptr);
+        else if (k == "gnm") o.gnm_components = std::atoi(v.c_str()); // ADR-2625: also solve GNM head components 0..N-1
+        else if (k == "gnm_prior") o.gnm_prior = std::strtof(v.c_str(), nullptr);
+        else if (k == "identity_prior") o.identity_prior = std::strtof(v.c_str(), nullptr);
+        else if (k == "face_prior") o.face_prior = std::strtof(v.c_str(), nullptr);
         else if (k == "identity_prior") o.identity_prior = std::strtof(v.c_str(), nullptr);
         else if (k == "face_prior") o.face_prior = std::strtof(v.c_str(), nullptr);
         else if (k == "expression_prior") o.expression_prior = std::strtof(v.c_str(), nullptr);

@@ -151,7 +151,7 @@ PhotoFitResult fit_photo(const PhotoLandmarks& photo, const Params& start, const
     if (photo.points.size() < kPhotoLandmarkCount) return res;
     const std::vector<float> observed = res.expression;
 
-    // Shape variables: (kind, index). kind 0 identity, 1 face shape, 2 expression channel.
+    // Shape variables: (kind, index). kind 0 identity, 1 face shape, 2 expression channel, 3 GNM head component.
     struct Var {
         int kind;
         std::size_t index;
@@ -162,6 +162,7 @@ PhotoFitResult fit_photo(const PhotoLandmarks& photo, const Params& start, const
     if (o.face_shapes)
         // Not the stylization shapes (ADR-0686): a photo of a person is fitted with anatomy.
         for (std::size_t i = 0; i < std::size_t(FaceShape::NoseSize); ++i) vars.push_back({1, i});
+    for (int i = 0; i < std::clamp(o.gnm_components, 0, 113) && std::size_t(i) < res.params.gnm.size(); ++i) vars.push_back({3, std::size_t(i)});
     const std::span<const std::string_view> channels =
         o.channels.empty() ? std::span<const std::string_view>(kFitChannels) : std::span<const std::string_view>(o.channels);
     if (o.expression)
@@ -170,7 +171,7 @@ PhotoFitResult fit_photo(const PhotoLandmarks& photo, const Params& start, const
                 if (names[i] == ch) vars.push_back({2, i});
     const std::size_t nv = vars.size(), np = 6, n = nv + np;
     const auto value = [&](const Var& v) -> float& {
-        return v.kind == 0 ? res.params.identity[v.index] : v.kind == 1 ? res.params.face[v.index] : res.expression[v.index];
+        return v.kind == 0 ? res.params.identity[v.index] : v.kind == 1 ? res.params.face[v.index] : v.kind == 3 ? res.params.gnm[v.index] : res.expression[v.index];
     };
     // Identity and face priors pull toward the start, so a preset or slider choice the landmarks
     // cannot decide (one view leaves depth and overall character ambiguous) survives the fit.
@@ -179,6 +180,7 @@ PhotoFitResult fit_photo(const PhotoLandmarks& photo, const Params& start, const
     const auto bounds = [&](const Var& v, float x) {
         return v.kind == 0 ? std::clamp(x, -o.identity_limit, o.identity_limit)
                : v.kind == 1 ? std::clamp(x, -o.face_limit, o.face_limit)
+               : v.kind == 3 ? std::clamp(x, -o.gnm_limit, o.gnm_limit)
                              : std::clamp(x, 0.0f, 1.0f);
     };
 
@@ -348,7 +350,7 @@ PhotoFitResult fit_photo(const PhotoLandmarks& photo, const Params& start, const
             // Priors (identity and face toward the start; expressions toward the observation).
             for (std::size_t j = 0; j < nv; ++j) {
                 const Var& v = vars[j];
-                const double pw = v.kind == 0 ? o.identity_prior : v.kind == 1 ? o.face_prior : o.expression_prior;
+                const double pw = v.kind == 0 ? o.identity_prior : v.kind == 1 ? o.face_prior : v.kind == 3 ? o.gnm_prior : o.expression_prior;
                 const double target = v.kind == 2 ? observed[v.index] : x_start[j];
                 A[j * n + j] += pw;
                 g[j] += pw * (x[j] - target);
@@ -381,7 +383,7 @@ PhotoFitResult fit_photo(const PhotoLandmarks& photo, const Params& start, const
                 }
                 for (std::size_t j = 0; j < nv; ++j) {
                     const Var& v = vars[j];
-                    const double pw = v.kind == 0 ? o.identity_prior : v.kind == 1 ? o.face_prior : o.expression_prior;
+                    const double pw = v.kind == 0 ? o.identity_prior : v.kind == 1 ? o.face_prior : v.kind == 3 ? o.gnm_prior : o.expression_prior;
                     const double target = v.kind == 2 ? observed[v.index] : x_start[j];
                     cn += pw * (xn[j] - target) * (xn[j] - target);
                 }

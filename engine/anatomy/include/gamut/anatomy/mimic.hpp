@@ -579,10 +579,11 @@ enum class Garment : std::uint8_t {
     Sneakers, Boots,
     Jacket, CropTop, Belt, Strap, Gloves, // ADR-0771
     Skirt, Dress, Robe,                   // ADR-2430
+    Camisole,                             // ADR-2631: level neckline, swept spaghetti straps, optional bow
 };
-inline constexpr std::size_t kGarmentCount = 21;
-enum class Fabric : std::uint8_t { Jersey, Cotton, Denim, Fleece, Rib, Leather, Rubber, Canvas };
-inline constexpr std::size_t kFabricCount = 8;
+inline constexpr std::size_t kGarmentCount = 22;
+enum class Fabric : std::uint8_t { Jersey, Cotton, Denim, Fleece, Rib, Leather, Rubber, Canvas, Tartan /* ADR-2631 */ };
+inline constexpr std::size_t kFabricCount = 9;
 struct GarmentInfo {
     std::string_view name;  // "t_shirt", ...
     std::string_view label; // "T-shirt", ...
@@ -623,6 +624,14 @@ struct GarmentOptions {
     std::optional<float> buckle; // belts: metal buckle height (m) on the centre front; straps: a slider on each (ADR-0776)
     std::optional<float> flare;  // skirts, dresses, robes: hem widening per metre of drop (ADR-2430), 0 = straight
     std::optional<float> drape;  // tops and bottoms: drape amount (ADR-1700), 0 = the fitted shell, 1 = default slack, 2 = twice
+    // ADR-2631.
+    std::optional<float> pleats;      // skirts, dresses, robes: pleat count round the tube (8 .. 64), unset = plain
+    std::optional<float> pleat_depth; // pleat fold depth (m, 0.004 .. 0.04; default 0.014)
+    std::optional<float> box;         // 1 = box pleats (symmetric), 0 = knife pleats (all folded one way, the default)
+    std::optional<float> strap;       // camisoles: spaghetti strap width (m, 0.003 .. 0.03; default 0.006)
+    std::optional<float> bow;         // camisoles: ribbon bow at the centre front, span in m (0 = none; default 0.028)
+    std::optional<float> sole;        // shoes: sole height above the lowest foot point (m, 0.008 .. 0.06; default 0.016)
+    std::optional<float> laces;       // shoes: 1 = laces over the instep (default for sneakers), 0 = none
     [[nodiscard]] bool operator==(const GarmentOptions&) const noexcept = default;
 };
 struct Outfit {
@@ -632,7 +641,7 @@ struct Outfit {
     [[nodiscard]] bool operator==(const Outfit&) const noexcept = default;
 };
 // Named outfits: "casual" (T-shirt, jeans, socks, sneakers), "athletic", "winter", "office",
-// "base" (briefs and a tank).
+// "base" (briefs and a tank), "summer" (camisole, pleated tartan skirt, ankle socks, sneakers; ADR-2631).
 struct OutfitPreset {
     std::string_view id, label;
 };
@@ -651,9 +660,14 @@ struct DressStats {
     std::uint32_t draped{0};       // garments given a drape settle (ADR-1700)
     float drape_max_mm{0};         // furthest a draped vertex moved from the fitted shell
     std::uint32_t long_hems{0};    // skirts, dresses and robes given a hanging tube (ADR-2430)
+    std::uint32_t pleats{0};       // pleats folded into hanging tubes (ADR-2631)
+    std::uint32_t straps{0};       // swept straps built (camisoles, ADR-2631)
+    std::uint32_t lace_rows{0};    // lace crossings built over shoe instep (ADR-2631)
+    std::uint32_t bows{0};         // ribbon bows built (ADR-2631)
     double ms{0};
 };
-// Adds one "cloth_<name>" part per garment (shoes add "cloth_<name>_sole"), their fabric maps and
+// Adds one "cloth_<name>" part per garment (shoes add "cloth_<name>_sole" and, laced,
+// "cloth_<name>_laces"; camisoles "cloth_camisole_straps" and "cloth_camisole_bow"), their fabric maps and
 // (hide_skin) the "skin_hidden" part. Call before build_lods(). Returns false (body unchanged)
 // for non-MIMIC bodies, an empty outfit or a body that is already dressed.
 bool dress(Body& body, const Outfit& outfit, DressStats* stats = nullptr);
