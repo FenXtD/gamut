@@ -923,7 +923,7 @@ float advance_synced(const ControllerRun& r, const AnimationSet* set, std::int32
         seg[j] = dj;
         cycle += dj;
     }
-    if (!(cycle > 0) || !std::isfinite(seconds) || seconds == 0.0f) return norm;
+    if (K == 0 || !(cycle > 0) || !std::isfinite(seconds) || seconds == 0.0f) return norm;
     // Position as a whole sync segment index g and the fraction u through it.
     const double pos = (static_cast<double>(norm) + sy.origin) * static_cast<double>(K);
     auto g = static_cast<std::int64_t>(std::floor(pos));
