@@ -45,7 +45,7 @@ def table(rows):
     return "\n".join(out)
 
 
-def chart(rows):
+def chart(rows, reviewed=""):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -60,7 +60,10 @@ def chart(rows):
     ax.set_yticklabels([r["area"] for r in rs], fontsize=8)
     ax.set_xlim(0, 5)
     ax.set_xlabel("Score (0 none .. 5 industry-leading)")
-    ax.set_title("Gamut against Godot, Unity and Unreal, largest gap at the top")
+    mean = lambda k: sum(r[k] for r in rows) / len(rows)
+    sub = f"Reviewed {reviewed}. " if reviewed else ""
+    sub += f"Mean over {len(rows)} areas: Gamut {mean('gamut'):.2f}, Godot {mean('godot'):.2f}, Unity {mean('unity'):.2f}, Unreal {mean('unreal'):.2f}"
+    ax.set_title("Gamut against Godot, Unity and Unreal, largest gap at the top\n" + sub, fontsize=10)
     ax.grid(axis="x", alpha=0.3)
     ax.legend(loc="lower right", fontsize=8)
     fig.tight_layout()
@@ -99,7 +102,7 @@ def main():
         print("engine_audit: the table matches docs/engine_audit.json")
         return
     DOC.write_text(new)
-    chart(rows)
+    chart(rows, json.loads(DATA.read_text()).get("reviewed", ""))
     print(f"engine_audit: wrote {DOC.relative_to(ROOT)} and {CHART.relative_to(ROOT)}")
 
 

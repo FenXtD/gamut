@@ -1,5 +1,5 @@
 {
- "reviewed": "2027-01-01",
+ "reviewed": "2027-01-02",
  "scale": "0 none, 1 minimal, 2 basic, 3 solid indie production, 4 strong AA, 5 industry-leading AAA",
  "rows": [
   {
@@ -496,7 +496,7 @@
    "area": "2D",
    "group": "Rendering",
    "gamut": 3.0,
-   "gamut_evidence": "Sprite batching, tilemaps with autotiling, 2D lights and shadows, Box2D, sprite animation",
+   "gamut_evidence": "Sprite batching, tilemaps with autotiling and quarter-turn cells (ADR-2685), Tiled map import to tile sets and prefabs (ADR-2689, ADR-2694), 2D lights and shadows, Box2D, sprite animation",
    "gap": "Smaller 2D editor toolset than Godot",
    "godot": 4,
    "godot_features": [
@@ -826,8 +826,8 @@
    "area": "Digital humans and hair",
    "group": "Characters",
    "gamut": 2.5,
-   "gamut_evidence": "MIMIC human, GNM head, expressions, eyes, lip sync, strand groom (all Experimental)",
-   "gap": "Groom and MIMIC unvalidated on GPUs; no demo with play-through",
+   "gamut_evidence": "MIMIC human and Character Creator with an Age row, wardrobe and accessories and procedural haircuts saved as strand hair (ADR-2662, ADR-2670, ADR-2671); GNM head with its full identity space and video performance capture onto ARKit (ADR-2630, ADR-2632); expressions, eyes, lip sync; strand groom with procedural hairstyles, braids and locs and an offline look-development renderer (ADR-2661, ADR-2663, ADR-2674) (all Experimental)",
+   "gap": "Groom and MIMIC unvalidated on GPUs; no demo with play-through; no live capture panel",
    "godot": 3,
    "godot_features": [
     {
@@ -1257,9 +1257,9 @@
    "id": "ai",
    "area": "AI and navigation",
    "group": "Gameplay",
-   "gamut": 3.0,
-   "gamut_evidence": "Behaviour trees, utility AI, perception, Recast/Detour, nav links and areas",
-   "gap": "One agent size per scene; NavObstacle carving (ADR-2604) still re-runs region and detail building per tile",
+   "gamut": 3.5,
+   "gamut_evidence": "Behaviour trees, utility AI, perception, environment queries, smart objects with reservable slots (ADR-2683), a 500-agent benchmark (ADR-2684), Recast/Detour with several agent sizes per scene (ADR-2699), nav links, areas and obstacle carving (ADR-2604)",
+   "gap": "No StateTree or Mass-class crowds of thousands; agents avoid only their own agent type; navmesh tiles do not stream with world cells; NavObstacle carving (ADR-2604) still re-runs region and detail building per tile",
    "godot": 3,
    "godot_features": [
     {
@@ -1315,8 +1315,8 @@
    "area": "Networking",
    "group": "Gameplay",
    "gamut": 3.0,
-   "gamut_evidence": "ENet, authoritative server, prediction, interpolation, delta snapshots, lag compensation, Noise encryption",
-   "gap": "Tested on loopback only; no shared fixed tick",
+   "gamut_evidence": "ENet, authoritative server, prediction, interpolation, delta snapshots, lag compensation, Noise encryption; whole fixed frames shared by client and server (ADR-2613), view and velocity reconciliation (ADR-2614, ADR-2615) and a 30-minute soak through a delaying, dropping and reordering UDP proxy with published bounds (ADR-2617)",
+   "gap": "The soak runs on one machine through a proxy, not over a real WAN, and covers movement only (no spawns, interest management or lag-compensated hits)",
    "godot": 3,
    "godot_features": [
     {
@@ -1372,7 +1372,7 @@
    "area": "Editor",
    "group": "Tools",
    "gamut": 2.5,
-   "gamut_evidence": "Studio: docking, gizmos, undo, prefabs, material/graph/sequencer/terrain tools, PIE",
+   "gamut_evidence": "Studio: docking, gizmos, undo, prefabs, material/graph/sequencer/terrain tools, PIE, one top bar for menus and workspaces (ADR-2619), imports in a background queue (ADR-2611, ADR-2612), shared editing sessions (ADR-2607)",
    "gap": "Only used on Linux; no light theme, no edit-in-context prefabs",
    "godot": 3,
    "godot_features": [
@@ -1547,7 +1547,7 @@
    "area": "Profiling and debugging",
    "group": "Tools",
    "gamut": 2.5,
-   "gamut_evidence": "CPU profiler, Chrome traces, frame debugger, RenderDoc capture (Experimental), capture/replay",
+   "gamut_evidence": "CPU profiler, Chrome traces, frame debugger, RenderDoc capture (Experimental), capture/replay, out-of-process crash minidumps on Linux, Windows and macOS (ADR-2620, ADR-2669)",
    "gap": "No live remote GPU profiler, no memory insights",
    "godot": 3,
    "godot_features": [
@@ -1721,9 +1721,9 @@
    "id": "deploy",
    "area": "Build and deploy",
    "group": "Shipping",
-   "gamut": 2.0,
-   "gamut_evidence": ".vpak packs with zstd, digests and Ed25519 signatures, patch and DLC layer packs mounted over game.vpak (ADR-2451) whose changed files ship as binary deltas (ADR-2507) and which chain patch on patch (ADR-2516), per-target cooking (ADR-2499), game CI recipe",
-   "gap": "No update delivery service, OS code signing or notarisation; chained patches store an earlier patch's files whole, not as deltas",
+   "gamut": 2.5,
+   "gamut_evidence": ".vpak packs with zstd, digests and Ed25519 signatures, patch and DLC layer packs mounted over game.vpak (ADR-2451) whose changed files ship as binary deltas (ADR-2507) and which chain patch on patch (ADR-2516), per-target cooking (ADR-2499), a pack signer written into the shipped player with code signing and notarisation hooks (ADR-2622), cross-export to another desktop OS (ADR-2623), game CI recipe",
+   "gap": "No update delivery service or installers; the signing hooks have not run with a real certificate; chained patches store an earlier patch's files whole, not as deltas",
    "godot": 3,
    "godot_features": [
     {
@@ -1941,9 +1941,9 @@
    "id": "collab",
    "area": "Collaboration and VCS",
    "group": "Tools",
-   "gamut": 2.0,
-   "gamut_evidence": "Version Control panel, scene merge driver, Git LFS locks",
-   "gap": "No multi-user editing",
+   "gamut": 2.5,
+   "gamut_evidence": "Version Control panel, scene merge driver, Git LFS locks; Studio collaboration sessions (ADR-2607): share a scene from the toolbar, a per-field three-way merge of each undo step on the host, presence, view-only users and an activity log, over a fuzzed protocol (ADR-2616)",
+   "gap": "Sessions share the open scene, not assets or project settings; their tests run two Studios in one process, with no multi-user session at scale",
    "godot": 2,
    "godot_features": [
     {
@@ -1999,7 +1999,7 @@
    "area": "Jobs and ECS",
    "group": "Foundation",
    "gamut": 3.0,
-   "gamut_evidence": "Archetype ECS, job system, checked parallel access",
+   "gamut_evidence": "Archetype ECS, job system, checked parallel access; animation pose evaluation and AI perception share a parallel batch (ADR-2618)",
    "gap": "Scaling only measured on 2 cores",
    "godot": 3,
    "godot_features": [
