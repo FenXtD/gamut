@@ -280,6 +280,37 @@ TEST_CASE("ai: move_to drives navmesh agents and plain transforms; random_point 
     CHECK(std::fabs(p->y) < 0.3f);
 }
 
+TEST_CASE("ai: tree nodes check the navmesh is current once per update, and still see level edits") {
+    // ADR-2684: the navmesh's up-to-date check hashes every collider, so 40 agents querying and
+    // picking random points run it once per update; a collider added between updates rebuilds.
+    Scene s;
+    box(s, {0, -0.5f, 0}, {20, 1, 20});
+    navigation::NavigationSystem nav;
+    navigation::bind(s, &nav);
+    AiSystem ai;
+    const auto t = tree(R"({"root": {"type": "parallel", "children": [
+        {"type": "random_point", "key": "p", "radius": 3},
+        {"type": "query", "key": "q", "radius": 3, "per_tick": 2}]}})");
+    std::vector<Entity> agents;
+    for (int i = 0; i < 40; ++i) {
+        agents.push_back(actor(s, {-8.0f + 0.4f * static_cast<float>(i), 0, 0}, "Agent"));
+        ai.set_tree(s, agents.back(), t);
+    }
+    const float dt = 1.0f / 60.0f;
+    ai.update(s, dt);
+    CHECK(nav.valid());
+    CHECK(nav.stats().builds == 1);
+    for (int i = 0; i < 5; ++i) ai.update(s, dt);
+    CHECK(nav.stats().builds == 1); // nothing changed: no rebuild
+    box(s, {5, 1, 5}, {2, 2, 2});
+    ai.update(s, dt);
+    CHECK(nav.stats().builds == 2); // the edit is seen on the next update, by one rebuild
+    for (const Entity a : agents) CHECK(ai.blackboard(s, a)->vec3("p"));
+    const auto q = ai.blackboard(s, agents.front())->vec3("q");
+    REQUIRE(q);
+    CHECK(nav.nearest(*q, {0.2f, 1.0f, 0.2f}));
+}
+
 TEST_CASE("ai: perception sees teams in the cone, respects walls and memory, and hears noises") {
     auto world = physics::PhysicsWorld::create({});
     REQUIRE(world.ok());

@@ -119,10 +119,12 @@ std::string label(const Node& n) {
 
 // The query world for `e` (ADR-0460): keys resolve through `extra` first, then the blackboard
 // (positions, or entities by their world position); line of sight uses physics raycasts and
-// reachability the navmesh, when the scene has them.
-static QueryWorld query_world(Scene& s, Entity e, const Blackboard* bb, std::function<std::optional<math::Vec3>(std::string_view)> extra) {
+// reachability the navmesh, when the scene has them. `ensure_nav` false skips the navmesh's
+// up-to-date check (a hash of the level's colliders), which tree nodes run once per update (ADR-2684).
+static QueryWorld query_world(Scene& s, Entity e, const Blackboard* bb, std::function<std::optional<math::Vec3>(std::string_view)> extra,
+                              bool ensure_nav = true) {
     auto* nav = navigation::navigation_of(s);
-    if (nav) (void)nav->ensure_built_async(s);
+    if (nav && ensure_nav) (void)nav->ensure_built_async(s);
     const bool use_nav = nav && nav->valid();
     const physics::PhysicsWorld* phys = physics::world_of(s);
     QueryWorld w;
@@ -727,7 +729,7 @@ struct AiSystem::Impl {
         if (!s->world().alive(e)) return NodeStatus::Failure;
         const math::Vec3 origin = world_position(*s, e);
         auto* nav = navigation::navigation_of(*s);
-        if (nav) (void)nav->ensure_built_async(*s);
+        ensure_nav();
         for (int attempt = 0; attempt < 8; ++attempt) {
             const float a = in->rng.range_float(0.0f, 2.0f * std::numbers::pi_v<float>);
             const float r = n.radius * std::sqrt(in->rng.next_float());
@@ -751,7 +753,7 @@ struct AiSystem::Impl {
     NodeStatus env_query(const Node& n, NodeState& st, bool first) {
         if (!s->world().alive(e)) return NodeStatus::Failure;
         if (first || !st.query) st.query = std::make_shared<QueryProgress>();
-        if (!query_step(n.query, query_world(*s, e, bb, {}), *st.query, n.query.per_tick)) return NodeStatus::Running;
+        if (!query_step(n.query, (ensure_nav(), query_world(*s, e, bb, {}, false)), *st.query, n.query.per_tick)) return NodeStatus::Running;
         QueryResult& r = last_query[e] = std::move(st.query->result);
         st.query.reset();
         if (r.items.empty()) return NodeStatus::Failure;
@@ -786,6 +788,15 @@ struct AiSystem::Impl {
     }
 
     // ---- perception -----------------------------------------------------------------------
+
+    // The navmesh's up-to-date check hashes every collider of the level, so tree nodes that need
+    // the navmesh run it at most once per update_trees instead of once per agent (ADR-2684).
+    Scene* nav_ensured{nullptr};
+    void ensure_nav() {
+        if (nav_ensured == s) return;
+        nav_ensured = s;
+        if (auto* nav = navigation::navigation_of(*s)) (void)nav->ensure_built_async(*s);
+    }
 
     Scene* perceived{nullptr}; // update_perception ran for this scene since the last update_trees (ADR-2618)
 
@@ -1040,6 +1051,7 @@ void AiSystem::update_trees(Scene& scene, float dt) {
     if (im.perceived != &scene) update_perception(scene, dt);
     im.perceived = nullptr;
     im.s = &scene;
+    im.nav_ensured = nullptr;
 
     auto& w = scene.world();
     im.prune(scene); // reservations of dead users, removed objects and expired holds end first (ADR-2683)
@@ -1117,6 +1129,7 @@ void AiSystem::update_trees(Scene& scene, float dt) {
     im.prune(scene);
     stats_.reservations = static_cast<std::uint32_t>(im.reservations.size());
     im.s = nullptr;
+    im.nav_ensured = nullptr;
 }
 
 std::optional<TreeDebug> AiSystem::debug(Scene& scene, Entity e) const {

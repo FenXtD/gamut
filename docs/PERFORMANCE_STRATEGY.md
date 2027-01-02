@@ -16,6 +16,7 @@ Maintain reproducible benchmarks for:
 - 2D sprite batches, tilemaps, overdraw, 2D lighting and particles.
 - 3D draw submission, geometry, materials, shadows, lighting, post effects and GPU memory.
 - Physics broadphase, character movement, navigation and crowds.
+- Gameplay AI: perception, behaviour trees, time-sliced environment queries and smart objects for 500 agents (`gamut_bench_ai`, ADR-2684).
 - Skeletal animation, blend graphs, VFX simulation and audio mixing.
 - Asset import/cook/cache, texture transcode, shader compile and streaming.
 - Multiplayer replication, serialization, packet budgets and server tick stability.

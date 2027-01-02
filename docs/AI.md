@@ -263,6 +263,8 @@ drops the cached tree and restarts every entity using it (blackboards are kept).
 
 ## Limits
 
+Cost: `gamut_bench_ai` (ADR-2684) measures one update for 500 agents in Release on a 2-core cloud VM at about 0.6 ms for patrols with perception, 1.0 ms for smart-object seats and 2.5 ms when all 500 run time-sliced cover queries at once.
+
 No team/faction relationships beyond bit masks. Utility considerations read blackboard numbers, distances, angles, the
 gameplay attributes and tags of the entity or of an entity in a key (ADR-1592, ADR-1594) and how
 long ago a key changed (ADR-1593); other components still need a script to write them to the
