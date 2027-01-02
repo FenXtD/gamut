@@ -22,9 +22,11 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <span>
 #include <unordered_map>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace gamut::procgen {
 
@@ -84,6 +86,10 @@ using ProceduralGraphTextLoader = std::function<Result<std::string>(std::string_
 // Changes when any spline in the scene (its name, points, type or world transform) does; graphs
 // with spline nodes rebuild when it changes.
 [[nodiscard]] std::uint64_t scene_spline_revision(scene::Scene& scene);
+// The same over the splines called one of `names` only (graph::procedural_graph_spline_names):
+// a graph that reads the spline "Road" ignores edits to "River" (ADR-2680). Every spline with a
+// matching name counts, not only the one a lookup finds first.
+[[nodiscard]] std::uint64_t scene_spline_revision(scene::Scene& scene, std::span<const std::string> names);
 
 // Local-space triangles of an entity's MeshRenderer (e.g. runtime::static_mesh_data); false when
 // it has none. Supplied by the caller because procgen does not load mesh assets itself.
@@ -94,6 +100,8 @@ using MeshDataSource = std::function<bool(scene::Scene& scene, scene::Entity ent
 // Changes when any non-transient MeshRenderer (its name, mesh, primitive or world transform)
 // does; graphs with Mesh Surface nodes rebuild when it changes.
 [[nodiscard]] std::uint64_t scene_mesh_revision(scene::Scene& scene);
+// The same over the MeshRenderers called one of `names` only (ADR-2680).
+[[nodiscard]] std::uint64_t scene_mesh_revision(scene::Scene& scene, std::span<const std::string> names);
 
 struct ProceduralGraphSettings {
     ProceduralGraphTextLoader loader;
@@ -122,8 +130,13 @@ public:
 private:
     [[nodiscard]] Result<std::shared_ptr<const graph::ScriptGraph>> graph(const std::string& path);
     ProceduralGraphSettings settings_;
-    [[nodiscard]] bool uses_splines(const std::string& path) const;
-    [[nodiscard]] bool uses_meshes(const std::string& path) const;
+    // The spline and mesh names a loaded graph reads (ADR-2680); null when it is not loaded.
+    struct Reads {
+        std::vector<std::string> splines;
+        std::vector<std::string> meshes;
+    };
+    [[nodiscard]] const Reads* reads(const std::string& path) const;
+    std::unordered_map<std::string, Reads> reads_;
     std::unordered_map<std::string, std::shared_ptr<const graph::ScriptGraph>> cache_;
     std::uint64_t revision_{1};
     ProceduralGraphStats stats_;

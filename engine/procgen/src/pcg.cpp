@@ -13,6 +13,7 @@
 #include <array>
 #include <cmath>
 #include <format>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -174,6 +175,7 @@ ProceduralGraphSystem::ProceduralGraphSystem(ProceduralGraphSettings settings) :
 
 void ProceduralGraphSystem::reload() {
     cache_.clear();
+    reads_.clear();
     ++revision_;
 }
 
@@ -187,6 +189,7 @@ Result<std::shared_ptr<const graph::ScriptGraph>> ProceduralGraphSystem::graph(c
     parsed->domain = graph::GraphDomain::Procedural;
     auto shared = std::make_shared<const graph::ScriptGraph>(std::move(*parsed));
     cache_[path] = shared;
+    reads_[path] = {graph::procedural_graph_spline_names(*shared), graph::procedural_graph_mesh_names(*shared)};
     return shared;
 }
 
@@ -207,12 +210,21 @@ graph::SplineLookup scene_spline_lookup(scene::Scene& scene) {
     };
 }
 
-std::uint64_t scene_spline_revision(scene::Scene& scene) {
+namespace {
+// Whether an entity's name passes a revision's name filter (none = every entity).
+bool named_in(const scene::Scene& scene, Entity e, const std::span<const std::string>* names) {
+    if (!names) return true;
+    const auto* n = scene.world().get<scene::Name>(e);
+    return n && std::find(names->begin(), names->end(), n->value) != names->end();
+}
+
+std::uint64_t spline_revision(scene::Scene& scene, const std::span<const std::string>* names) {
     std::uint64_t h = 0xcbf29ce484222325ull;
     const auto mix_bytes = [&h](const void* data, std::size_t size) {
         h = fnv1a64(std::string_view(static_cast<const char*>(data), size), h);
     };
     scene.world().each<gameplay::SplineComponent>([&](Entity e, gameplay::SplineComponent& sp) {
+        if (!named_in(scene, e, names)) return;
         if (const auto* n = scene.world().get<scene::Name>(e)) h = fnv1a64(n->value, h);
         mix_bytes(sp.points.data(), sp.points.size() * sizeof(Vec3));
         const std::uint8_t flags[2]{static_cast<std::uint8_t>(sp.closed), static_cast<std::uint8_t>(sp.type)};
@@ -221,6 +233,12 @@ std::uint64_t scene_spline_revision(scene::Scene& scene) {
         mix_bytes(&m, sizeof m);
     });
     return h;
+}
+} // namespace
+
+std::uint64_t scene_spline_revision(scene::Scene& scene) { return spline_revision(scene, nullptr); }
+std::uint64_t scene_spline_revision(scene::Scene& scene, std::span<const std::string> names) {
+    return spline_revision(scene, &names);
 }
 
 graph::MeshLookup scene_mesh_lookup(scene::Scene& scene, MeshDataSource source) {
@@ -240,7 +258,8 @@ graph::MeshLookup scene_mesh_lookup(scene::Scene& scene, MeshDataSource source) 
     };
 }
 
-std::uint64_t scene_mesh_revision(scene::Scene& scene) {
+namespace {
+std::uint64_t mesh_revision(scene::Scene& scene, const std::span<const std::string>* names) {
     std::uint64_t h = 0xcbf29ce484222325ull;
     const auto mix_bytes = [&h](const void* data, std::size_t size) {
         h = fnv1a64(std::string_view(static_cast<const char*>(data), size), h);
@@ -248,6 +267,7 @@ std::uint64_t scene_mesh_revision(scene::Scene& scene) {
     scene.world().each<scene::MeshRendererComponent>([&](Entity e, scene::MeshRendererComponent& mr) {
         // Spawned points are transient MeshRenderers too; hashing them would rebuild forever.
         if (scene.world().get<scene::TransientComponent>(e)) return;
+        if (!named_in(scene, e, names)) return;
         if (const auto* n = scene.world().get<scene::Name>(e)) h = fnv1a64(n->value, h);
         h = fnv1a64(mr.primitive, h);
         const std::string asset = mr.mesh_asset.to_string();
@@ -258,15 +278,16 @@ std::uint64_t scene_mesh_revision(scene::Scene& scene) {
     });
     return h;
 }
+} // namespace
 
-bool ProceduralGraphSystem::uses_meshes(const std::string& path) const {
-    const auto it = cache_.find(path);
-    return it != cache_.end() && it->second && graph::procedural_graph_uses_meshes(*it->second);
+std::uint64_t scene_mesh_revision(scene::Scene& scene) { return mesh_revision(scene, nullptr); }
+std::uint64_t scene_mesh_revision(scene::Scene& scene, std::span<const std::string> names) {
+    return mesh_revision(scene, &names);
 }
 
-bool ProceduralGraphSystem::uses_splines(const std::string& path) const {
-    const auto it = cache_.find(path);
-    return it != cache_.end() && it->second && graph::procedural_graph_uses_splines(*it->second);
+const ProceduralGraphSystem::Reads* ProceduralGraphSystem::reads(const std::string& path) const {
+    const auto it = reads_.find(path);
+    return it == reads_.end() ? nullptr : &it->second;
 }
 
 namespace {
@@ -288,22 +309,25 @@ std::uint32_t ProceduralGraphSystem::update(scene::Scene& scene) {
     stats_.graphs = static_cast<std::uint32_t>(w.count<ProceduralGraphComponent>());
     if (stats_.graphs == 0) return 0;
     const std::uint64_t surface = settings_.surface_revision ? settings_.surface_revision(scene) : 0;
-    // Only graphs with spline nodes follow spline edits (hashed once, when any is loaded).
-    std::optional<std::uint64_t> spline_rev;
-    // Likewise, only graphs with Mesh Surface nodes follow mesh edits (ADR-2519).
-    std::optional<std::uint64_t> mesh_rev;
+    // Graphs follow edits to the splines and meshes they name, and no others (ADR-2505,
+    // ADR-2519, ADR-2680). Each set of names is hashed once per update.
+    std::map<std::vector<std::string>, std::uint64_t> spline_revs, mesh_revs;
     const auto splines_for = [&](const ProceduralGraphComponent& c) -> std::uint64_t {
         if (!c.enabled) return 0;
-        std::uint64_t r = 0;
-        if (uses_splines(c.graph)) {
-            if (!spline_rev) spline_rev = scene_spline_revision(scene);
-            r = *spline_rev;
+        const Reads* r = reads(c.graph);
+        if (!r) return 0;
+        std::uint64_t h = 0;
+        if (!r->splines.empty()) {
+            auto [it, fresh] = spline_revs.try_emplace(r->splines, 0);
+            if (fresh) it->second = scene_spline_revision(scene, r->splines);
+            h = it->second;
         }
-        if (uses_meshes(c.graph)) {
-            if (!mesh_rev) mesh_rev = scene_mesh_revision(scene);
-            r = (r ^ *mesh_rev) * 0x100000001b3ull + 1;
+        if (!r->meshes.empty()) {
+            auto [it, fresh] = mesh_revs.try_emplace(r->meshes, 0);
+            if (fresh) it->second = scene_mesh_revision(scene, r->meshes);
+            h = (h ^ it->second) * 0x100000001b3ull + 1;
         }
-        return r;
+        return h;
     };
     std::vector<Entity> stale;
     w.each<ProceduralGraphComponent>([&](Entity e, ProceduralGraphComponent& c) {
@@ -321,7 +345,7 @@ std::uint32_t ProceduralGraphSystem::update(scene::Scene& scene) {
         ++stats_.built;
         if (!c.enabled || c.graph.empty()) continue;
         auto g = graph(c.graph);
-        if (g && (graph::procedural_graph_uses_splines(**g) || graph::procedural_graph_uses_meshes(**g)))
+        if (const Reads* r = g ? reads(c.graph) : nullptr; r && (!r->splines.empty() || !r->meshes.empty()))
             if (auto* again = w.get<ProceduralGraphComponent>(owner)) again->built = settings_hash(c, revision_, surface, splines_for(c));
         if (!g) {
             ++stats_.failed;

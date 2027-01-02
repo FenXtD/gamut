@@ -414,3 +414,120 @@ TEST_CASE("pcg: Mesh Surface reads scene meshes and rebuilds when the mesh moves
     CHECK(s.children(owner).empty());
     CHECK(reads > 0);
 }
+
+TEST_CASE("pcg: graphs rebuild only for edits to the splines and meshes they name (ADR-2680)") {
+    const auto along = [](const char* spline) {
+        graph::ScriptGraph g;
+        g.domain = GraphDomain::Procedural;
+        const std::uint32_t posts = g.add_node("pcg.spline_sample");
+        g.node(posts)->inputs.set("spline", Value(std::string(spline)));
+        g.node(posts)->inputs.set("spacing", Value(5.0));
+        const std::uint32_t out = g.add_node(std::string(graph::kProceduralOutputNode));
+        REQUIRE(g.connect(posts, "points", out, "points"));
+        return g;
+    };
+    const auto on = [](const char* mesh) {
+        graph::ScriptGraph g;
+        g.domain = GraphDomain::Procedural;
+        const std::uint32_t moss = g.add_node("pcg.mesh_surface");
+        g.node(moss)->inputs.set("mesh", Value(std::string(mesh)));
+        g.node(moss)->inputs.set("count", Value(4.0));
+        const std::uint32_t out = g.add_node(std::string(graph::kProceduralOutputNode));
+        REQUIRE(g.connect(moss, "points", out, "points"));
+        return g;
+    };
+    const std::map<std::string, graph::ScriptGraph> graphs{{"road.vpcg", along("Road")},
+                                                           {"river.vpcg", along("River")},
+                                                           {"rock.vpcg", on("Rock")},
+                                                           {"hull.vpcg", on("Hull")}};
+    CHECK(graph::procedural_graph_spline_names(graphs.at("road.vpcg")) == std::vector<std::string>{"Road"});
+    CHECK(graph::procedural_graph_mesh_names(graphs.at("road.vpcg")).empty());
+    CHECK(graph::procedural_graph_mesh_names(graphs.at("hull.vpcg")) == std::vector<std::string>{"Hull"});
+
+    procgen::ProceduralGraphSettings settings;
+    settings.loader = [&](std::string_view path) -> Result<std::string> {
+        return graph::serialize_graph(graphs.at(std::string(path)));
+    };
+    settings.mesh_data = [](scene::Scene&, Entity, graph::ProceduralMesh& local) {
+        local.positions = {{-1, 0, -1}, {1, 0, -1}, {1, 0, 1}, {-1, 0, 1}};
+        local.indices = {0, 2, 1, 0, 3, 2};
+        return true;
+    };
+    procgen::ProceduralGraphSystem sys(settings);
+    scene::Scene s;
+    const auto spline = [&](const char* name, float z) {
+        const Entity e = s.create(name);
+        auto& sp = s.world().add<gameplay::SplineComponent>(e);
+        sp.points = {{0, 0, z}, {20, 0, z}};
+        sp.type = gameplay::SplineType::Linear;
+        return e;
+    };
+    const auto mesh = [&](const char* name, float x) {
+        const Entity e = s.create(name);
+        s.world().add<scene::MeshRendererComponent>(e).primitive = "cube";
+        s.world().get<scene::Transform>(e)->position = {x, 0, 0};
+        return e;
+    };
+    const Entity road = spline("Road", 0.0f);
+    const Entity river = spline("River", 30.0f);
+    const Entity rock = mesh("Rock", 50.0f);
+    const Entity hull = mesh("Hull", -50.0f);
+    std::map<std::string, Entity> owners;
+    for (const auto& [path, g] : graphs) {
+        const Entity o = s.create(path);
+        auto& c = s.world().add<procgen::ProceduralGraphComponent>(o);
+        c.graph = path;
+        c.project = false;
+        owners[path] = o;
+    }
+    CHECK(sys.update(s) == 4);
+    CHECK(sys.stats().failed == 0);
+    CHECK(sys.update(s) == 0);
+
+    const std::vector<std::string> road_only{"Road"};
+    const std::uint64_t road_rev = procgen::scene_spline_revision(s, road_only);
+    const std::uint64_t all_rev = procgen::scene_spline_revision(s);
+    const auto first_z = [&](const std::string& path) {
+        return s.world_matrix(s.children(owners.at(path)).front()).transform_point({}).z;
+    };
+
+    // The river moves: the road's graph and revision stay, only the river's graph rebuilds.
+    s.world().get<scene::Transform>(river)->position = {0, 0, 5};
+    CHECK(procgen::scene_spline_revision(s) != all_rev);
+    CHECK(procgen::scene_spline_revision(s, road_only) == road_rev);
+    CHECK(sys.update(s) == 1);
+    CHECK(first_z("river.vpcg") == doctest::Approx(35.0f));
+    CHECK(sys.update(s) == 0);
+    // The road gains a point: only the road's graph rebuilds.
+    s.world().get<gameplay::SplineComponent>(road)->points.push_back({20, 0, -10});
+    CHECK(procgen::scene_spline_revision(s, road_only) != road_rev);
+    CHECK(sys.update(s) == 1);
+    CHECK(s.children(owners.at("road.vpcg")).size() == 7);
+
+    // Meshes likewise: moving the hull rebuilds the hull's graph and not the rock's.
+    s.world().get<scene::Transform>(hull)->position = {-60, 0, 0};
+    CHECK(sys.update(s) == 1);
+    CHECK(std::abs(s.world_matrix(s.children(owners.at("hull.vpcg")).front()).transform_point({}).x + 60.0f) <=
+          1.0001f);
+    s.world().get<scene::Transform>(rock)->position = {40, 0, 0};
+    CHECK(sys.update(s) == 1);
+    CHECK(std::abs(s.world_matrix(s.children(owners.at("rock.vpcg")).front()).transform_point({}).x - 40.0f) <=
+          1.0001f);
+
+    // A new entity taking a name a graph reads counts as an edit of that name; renaming one away
+    // does too.
+    const Entity second = spline("River", 60.0f);
+    CHECK(sys.update(s) == 1);
+    s.world().get<scene::Name>(second)->value = "Canal";
+    CHECK(sys.update(s) == 1);
+    // Unrelated splines and meshes rebuild nothing.
+    (void)spline("Path", 90.0f);
+    (void)mesh("Crate", 0.0f);
+    CHECK(sys.update(s) == 0);
+    // Removing a named mesh fails only its reader.
+    s.world().remove<scene::MeshRendererComponent>(rock);
+    CHECK(sys.update(s) == 1);
+    CHECK(sys.stats().failed == 1);
+    CHECK(s.children(owners.at("rock.vpcg")).empty());
+    CHECK(s.children(owners.at("hull.vpcg")).size() == 4);
+}

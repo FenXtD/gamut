@@ -1126,6 +1126,28 @@ bool procedural_graph_uses_meshes(const ScriptGraph& graph) {
     return std::any_of(graph.nodes.begin(), graph.nodes.end(), [](const GraphNode& n) { return n.type == "pcg.mesh_surface"; });
 }
 
+namespace {
+std::vector<std::string> names_read(const ScriptGraph& graph, bool (*reads)(std::string_view type),
+                                    std::string_view pin_name) {
+    std::set<std::string> names;
+    for (const GraphNode& n : graph.nodes) {
+        if (!reads(n.type)) continue;
+        const Value* v = n.inputs.find(pin_name);
+        const std::string name = v ? v->as_string_or("") : std::string();
+        if (!name.empty()) names.insert(name);
+    }
+    return {names.begin(), names.end()};
+}
+} // namespace
+
+std::vector<std::string> procedural_graph_spline_names(const ScriptGraph& graph) {
+    return names_read(graph, [](std::string_view type) { return type.starts_with("pcg.spline_"); }, "spline");
+}
+
+std::vector<std::string> procedural_graph_mesh_names(const ScriptGraph& graph) {
+    return names_read(graph, [](std::string_view type) { return type == "pcg.mesh_surface"; }, "mesh");
+}
+
 bool ProceduralResult::ok() const noexcept {
     return std::none_of(diagnostics.begin(), diagnostics.end(),
                         [](const GraphDiagnostic& d) { return d.severity == GraphDiagnostic::Severity::Error; });

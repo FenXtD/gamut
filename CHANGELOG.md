@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Procedural graphs: editing or moving a spline or mesh rebuilds only the ProceduralGraph components whose graphs name that entity, not every graph that reads any spline or mesh; `graph::procedural_graph_spline_names`, `procedural_graph_mesh_names` and name-filtered `procgen::scene_spline_revision` and `scene_mesh_revision` expose the same test to callers (ADR-2680).
 - Procedural graphs: evaluation runs nodes in dependency order instead of recursively, so a `.vpcg` chain as long as the 20,000-node document limit no longer overflows the stack, and frees each point set after its last reader; a 20-node chain over a million points peaks at 177 MB instead of 1.9 GB (ADR-2679).
 - Tests: the OpenXR tests and the CI `gamut run --xr` step start Monado in a private `XDG_RUNTIME_DIR` and wait until its socket answers from the service they started, so a systemd-activated `monado.socket` can no longer hand them a simulated headset without controllers (ADR-2678).
 - Tools: `tools/lint/check_timing_asserts.py` (CTest `gamut_timing_asserts_lint`) reports a wall-clock budget in a test that is asserted in Debug or sanitizer builds; termination bounds carry a `// termination bound:` marker (ADR-2677).

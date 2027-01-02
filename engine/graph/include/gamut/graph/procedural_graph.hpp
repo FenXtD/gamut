@@ -116,6 +116,11 @@ struct ProceduralContext {
 [[nodiscard]] bool procedural_graph_uses_splines(const ScriptGraph& graph);
 // True when the graph has a node that reads a scene mesh (Mesh Surface).
 [[nodiscard]] bool procedural_graph_uses_meshes(const ScriptGraph& graph);
+// The spline and mesh entity names the graph's nodes read, sorted and without repeats (empty
+// names are left out), so a caller rebuilds a graph only when one of those entities changes
+// (ADR-2680).
+[[nodiscard]] std::vector<std::string> procedural_graph_spline_names(const ScriptGraph& graph);
+[[nodiscard]] std::vector<std::string> procedural_graph_mesh_names(const ScriptGraph& graph);
 
 [[nodiscard]] ProceduralResult evaluate_procedural_graph(const ScriptGraph& graph, const ProceduralContext& context = {});
 // The errors and warnings evaluation would report, without making any points.
