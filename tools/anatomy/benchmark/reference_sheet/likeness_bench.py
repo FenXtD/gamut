@@ -52,7 +52,7 @@ FACE_SHAPES = ("nose_width nose_length nose_projection nose_bridge cheekbones ch
                "chin_height chin_width upper_lip lower_lip mouth_width brow_ridge forehead eye_spacing eye_height eye_depth "
                "eye_tilt eye_size eye_open nose_size lower_face jaw_taper eye_scale ear_size ear_protrusion lid_fold "
                "nostril_flare nose_tip nose_hump mouth_corners mouth_height philtrum cheek_hollow chin_cleft temples "
-               "double_chin face_age").split()
+               "double_chin face_age lid_crease").split()
 RENDER = ["hair=ponytail", "hair_rgb=0.02,0.018,0.016", "light=portrait", "w=360", "h=480", "dist=0.62",
           "size=512", "ss=1", "tone=0.1"]
 

@@ -815,7 +815,9 @@ private:
         if (o_.gnm)
             for (int i = 0; i < 113; ++i) head.vars.push_back({Kind::Gnm, i, 0, {}, 1.0f, -4.0f, 4.0f});
         if (o_.face_shapes)
-            for (int i = 0; i < int(kFaceShapeCount); ++i) head.vars.push_back({Kind::Face, i, 0, {}, 0.35f, -1.0f, 1.0f});
+            for (int i = 0; i < int(kFaceShapeCount); ++i)
+                // ADR-2666: no landmark sees the lid crease, so the fit leaves it to the artist.
+                if (i != int(FaceShape::LidCrease)) head.vars.push_back({Kind::Face, i, 0, {}, 0.35f, -1.0f, 1.0f});
         out.push_back(std::move(head));
         if (o_.sculpt) {
             Stage sc{"sculpt", {}, true, 0.3f * pr};

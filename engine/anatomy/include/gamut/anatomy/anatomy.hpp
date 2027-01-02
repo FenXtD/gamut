@@ -322,6 +322,9 @@ struct Body {
     // MIMIC upper-lid fold per side (ADR-0734; 0 = the body's left, -1 .. 1): the skin bake lowers
     // and fades the lid crease under a full lid (+) and deepens it on a hollow one (-).
     std::array<float, 2> lid_fold{0.0f, 0.0f};
+    // MIMIC supratarsal crease per side (ADR-2666, FaceShape::LidCrease; -1 .. 1): the skin bake
+    // deepens and darkens the crease where it is defined (+) and fades it under a hooded lid (-).
+    std::array<float, 2> lid_crease{0.0f, 0.0f};
     // MIMIC mascara applied to the lashes (ADR-0671, 0 .. 1): expression rows regrow the lashes
     // with the same coat (ADR-1386).
     float mascara{0};

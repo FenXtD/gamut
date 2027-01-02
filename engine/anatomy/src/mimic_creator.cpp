@@ -57,6 +57,7 @@ constexpr FaceShapeInfo kFaceShapes[kFaceShapeCount] = {
     {"temples", "Temples", "Face detail", 2.8f},
     {"double_chin", "Under-chin fullness", "Face detail", 3.2f},
     {"face_age", "Facial ageing", "Age", 4.2f},
+    {"lid_crease", "Lid crease", "Eyelids", 0.43f},
 };
 
 // Head Sculpt handles (ADR-1641): MediaPipe canonical landmark, falloff radius (mm at a 63 mm eye

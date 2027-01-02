@@ -21,7 +21,7 @@ constexpr std::string_view kFeatureNames[kFeatureCount] = {
     "asymmetry", "height",
 };
 
-// FaceShape order (ADR-0629 .. ADR-0793).
+// FaceShape order (ADR-0629 .. ADR-0793, ADR-2666).
 constexpr Feature kFaceFeature[kFaceShapeCount] = {
     Feature::Nose,     Feature::Nose,    Feature::Nose,    Feature::Nose,    // width, length, projection, bridge
     Feature::Cheeks,   Feature::Cheeks,                                       // cheekbones, fullness
@@ -36,6 +36,7 @@ constexpr Feature kFaceFeature[kFaceShapeCount] = {
     Feature::Mouth,    Feature::Mouth,   Feature::Mouth,                      // corners, height, philtrum
     Feature::Cheeks,   Feature::Jaw,     Feature::Forehead, Feature::Jaw,    // cheek hollow, chin cleft, temples, double chin
     Feature::Age,                                                             // face age
+    Feature::Eyes,                                                            // lid crease (ADR-2666)
 };
 static_assert(std::size(kFaceFeature) == kFaceShapeCount);
 

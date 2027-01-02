@@ -39,7 +39,8 @@ person. Measured proportions of that fit against the reference: eye opening 0.13
    fleshier (full cheeks and jowls) than the reference's narrow oval, and its eyes are smaller,
    with no visible upper-lid crease. The nose has a wide, round tip and visible nostrils; the
    reference nose is narrow. The lips are wide and flat. ADR-2631 adds identity-driven refinement;
-   see the results table once it lands.
+   see the results table once it lands. Since ADR-2666 `lid_crease` can draw a defined upper-lid
+   crease; the reference fit does not set it yet.
 2. Body proportions. Since ADR-2651 `body_fit.py` compares orthographic silhouettes with the
    sheet's front and side views, and its slider fit
    (`designs/reference_fit_2027-01-02.gbody`) is within -1 to +5 % on leg widths, -5 to +3 % on

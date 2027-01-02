@@ -129,8 +129,15 @@ enum class FaceShape : std::uint8_t {
     // temples, a drooping nose tip and turned-down mouth corners. -1 lifts and fills the same
     // regions (a youthful, tight face). Random bodies leave it at 0.
     FaceAge,
+    // ADR-2666: the supratarsal crease, in the Eyelids group with LidFold. + defines it (a double
+    // lid): the skin above the crease folds forward and down over it, the pretarsal skin between
+    // the crease and the lash line sits back on the tarsal plate, and the baked crease deepens and
+    // darkens. - hoods it: the fold hangs down over the crease and the pretarsal lid, and the
+    // baked crease fades. Geometry and bake both follow Body::lid_crease. Random bodies leave it
+    // at 0.
+    LidCrease,
 };
-inline constexpr std::size_t kFaceShapeCount = 39;
+inline constexpr std::size_t kFaceShapeCount = 40;
 struct FaceShapeInfo {
     std::string_view name;  // "nose_width", ...
     std::string_view label; // "Nose width", ...

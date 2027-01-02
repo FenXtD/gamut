@@ -135,6 +135,7 @@ struct Landmarks {
     BrowShape brows;       // the groom, so the painted under-tone matches the strands (ADR-0630)
     BrowSide brow_side;    // and its left-right differences (ADR-1365)
     std::array<float, 2> lid_fold{}; // ADR-0734, per eye
+    std::array<float, 2> lid_crease{}; // ADR-2666, per eye
     // Lid-opening rims (ADR-0671 liner): per eye, the upper and lower arcs as segments, and the
     // medial and lateral canthi. Empty when the body has no eye rig.
     struct Rim {
@@ -287,6 +288,7 @@ bool find_landmarks(const Body& b, Landmarks& L) {
     L.brows = b.brows;
     L.brow_side = b.brow_side;
     L.lid_fold = b.lid_fold;
+    L.lid_crease = b.lid_crease;
     Vec3 sum[2]{};
     int n[2]{};
     for (std::uint32_t i = 0; i < sclera->index_count; ++i) {
@@ -687,10 +689,18 @@ public:
             const float H = (2.5f + 3.5f * std::sin(3.14159265f * u)) * (lf > 0 ? 1.0f - 0.45f * lf : 1.0f - 0.25f * lf);
             const float ends = smooth(-0.05f, 0.12f, t) * smooth(1.08f, 0.85f, t) *
                                (lf > 0 ? 1.0f - lf : 1.0f - 0.5f * lf);
+            // ADR-2666: a defined crease (+) is deeper, narrower and holds more shadow; under a
+            // hooded lid (-) the fold covers it, so it fades to a fifth.
+            const float lc = std::clamp(L_.lid_crease[std::size_t(k)], -1.0f, 1.0f);
+            // The relief does not deepen: the mesh's own fold carries the step, and a steeper
+            // groove on top turns the normals in the crease away from a key light, where skin
+            // shading leaves only its red wrap (an orange line). The shadow does the rest.
+            const float def = lc > 0 ? 1.0f + 1.4f * lc : 1.0f + 0.8f * lc;
+            const float relief = lc > 0 ? 1.0f : def;
             const float g = std::exp(-std::pow((du - H) / 1.2f, 2.0f)) * ends;
             const float fold = std::exp(-std::pow((du - H - 1.6f) / 1.4f, 2.0f)) * ends;
-            groove = std::max(groove, g);
-            h += (-0.25f * g + 0.15f * fold) * mm;
+            groove = std::max(groove, std::min(g * def, 1.6f));
+            h += (-0.25f * g + 0.15f * fold) * relief * mm;
         }
         return h;
     }
@@ -843,7 +853,7 @@ public:
         // The lid crease: a soft, slightly pinker shadow line in the fold.
         float crease_g = 0;
         crease(p, crease_g);
-        c = mul(c, lerp(Vec3{1, 1, 1}, Vec3{0.88f, 0.80f, 0.80f}, 0.5f * crease_g));
+        c = mul(c, lerp(Vec3{1, 1, 1}, Vec3{0.88f, 0.80f, 0.80f}, std::min(0.5f * crease_g, 0.75f)));
         // Freckles: small melanin spots on the face and shoulders.
         if (look_.freckles > 0) {
             const float fr = smooth(0.62f - 0.25f * look_.freckles, 0.72f - 0.25f * look_.freckles, m_(pm * (1 / 1.6f))) *

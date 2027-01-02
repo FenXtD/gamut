@@ -149,7 +149,7 @@ together:
 | Mouth | `upper_lip`, `lower_lip` (2.4 mm pout), `mouth_width` (2.6 mm per corner) |
 | Brow | `brow_ridge` (2.9 mm), `forehead` (4 mm) |
 | Eyes | `eye_spacing` (3 mm per eye), `eye_height` (3 mm), `eye_depth` (3 mm back), `eye_tilt` (canthal tilt, 1/6 rad, 3 mm peak), `eye_size` (8 % larger eyeball and eye region), `eye_open` (lid aperture: upper lid up 2.5 mm, lower lid down, eyeball unchanged) |
-| Eyelids | `lid_fold` (+1: a full upper lid, 2.6 mm forward over the crease, with an epicanthic fold over the inner canthus and the baked crease gone, as in many East Asian faces; -1: a hollow, deep-set lid, 2.4 mm back, with a higher, deeper crease) |
+| Eyelids | `lid_fold` (+1: a full upper lid, 2.6 mm forward over the crease, with an epicanthic fold over the inner canthus and the baked crease gone, as in many East Asian faces; -1: a hollow, deep-set lid, 2.4 mm back, with a higher, deeper crease); `lid_crease` (ADR-2666; +1: a defined double-lid crease, the fold above it 0.4 mm forward and 0.15 mm down over it, the pretarsal skin 0.1 mm back and the baked crease shadow 2.4 times as strong; -1: a hooded lid, the fold 0.4 mm down over the crease, which fades to a fifth. The landmark photo fit leaves it alone) |
 | Nose detail | `nostril_flare` (2.4 mm per side), `nose_tip` (2.6 mm up, rotating the tip), `nose_hump` (3 mm) |
 | Mouth detail | `mouth_corners` (2 mm up), `mouth_height` (3 mm up), `philtrum` (1 mm deeper) |
 | Face detail | `cheek_hollow` (3 mm in), `chin_cleft` (1.2 mm), `temples` (2.8 mm out), `double_chin` (3.2 mm) |

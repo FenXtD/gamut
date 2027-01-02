@@ -3680,7 +3680,7 @@ void apply_face(const Asset& A, const std::array<float, kFaceShapeCount>& face, 
     }
 }
 
-// ADR-0734: the upper-lid fold. +1 is a full upper lid (more preaponeurotic fat under the skin
+// ADR-0734: the upper-lid fold (and, ADR-2666, the supratarsal crease: see below). +1 is a full upper lid (more preaponeurotic fat under the skin
 // between the lash line and the brow, so the lid's profile runs convex from the margin to the brow
 // and the skin above the tarsal plate hangs over the crease) with an epicanthic fold: the upper
 // lid's skin carried down and laterally over the medial canthus. -1 is a deep-set, hollow upper
@@ -3688,9 +3688,10 @@ void apply_face(const Asset& A, const std::array<float, kFaceShapeCount>& face, 
 // region moves; the lid fit and conformance later keep the margins on the eyeball.
 void apply_lid_fold(const Asset& A, const std::array<float, kFaceShapeCount>& face, std::vector<Vec3>& P,
                     const std::array<Vec3, kLayoutJoints>& J) {
-    const float raw = face[std::size_t(FaceShape::LidFold)];
+    const float raw = face[std::size_t(FaceShape::LidFold)], raw_crease = face[std::size_t(FaceShape::LidCrease)];
     const float k = std::isfinite(raw) ? std::clamp(raw, -1.0f, 1.0f) : 0.0f;
-    if (k == 0.0f) return;
+    const float c = std::isfinite(raw_crease) ? std::clamp(raw_crease, -1.0f, 1.0f) : 0.0f;
+    if (k == 0.0f && c == 0.0f) return;
     const auto smooth = [](float x) {
         x = std::clamp(x, 0.0f, 1.0f);
         return x * x * (3.0f - 2.0f * x);
@@ -3737,6 +3738,34 @@ void apply_lid_fold(const Asset& A, const std::array<float, kFaceShapeCount>& fa
             d.x += sx * 1.4f * kf * web;
             d.z += 1.0f * kf * web;
             d.y -= 0.6f * kf * web;
+        }
+        // ADR-2666: the supratarsal crease. Its height above the margin follows the baked crease
+        // (mimic_skin.cpp, Shade::crease): 2.5 mm at the canthi, 6 mm at mid-lid, lower under a
+        // full lid and higher over a hollow one, and it fades towards both canthi. The lid mesh is
+        // about 2.3 mm between vertices, so the step is spread over 2 mm either side of the line.
+        if (c != 0.0f) {
+            const float t = (x + 13.0f) / 26.0f; // 0 medial .. 1 lateral canthus
+            const float u = std::clamp(0.8f * t + 0.05f, 0.0f, 1.0f);
+            const float crease = (2.5f + 3.5f * std::sin(3.14159265f * u)) * (k > 0.0f ? 1.0f - 0.45f * k : 1.0f - 0.25f * k);
+            const float ends = smooth((t + 0.05f) / 0.17f) * smooth((1.08f - t) / 0.23f);
+            const float sc = h - crease;            // above (+) or below (-) the crease line
+            const float lid_skin = smooth((h - 1.0f) / 1.5f); // nothing moves at the lash line
+            if (c > 0.0f) {
+                // Defined: the fold above the line comes forward 0.4 mm and 0.15 mm down over it;
+                // the pretarsal skin below sits 0.1 mm back on the tarsal plate. A deeper step
+                // shows the skin shader's red scatter band along it, so the bake carries the rest.
+                const float step = smooth((sc + 1.0f) / 2.0f);
+                const float over = step * bump((sc - 1.5f) / 5.0f);
+                const float pre = (1.0f - step) * lid_skin;
+                d.z += c * (0.4f * over - 0.1f * pre) * ends;
+                d.y -= c * 0.15f * over * ends;
+            } else {
+                // Hooded: the skin from 4.5 mm below the line to 5.5 mm above it drops 0.4 mm and
+                // comes 0.18 mm forward, over the crease and the pretarsal lid.
+                const float hood = bump((sc - 0.5f) / 5.0f) * lid_skin * ends;
+                d.y += c * 0.4f * hood;
+                d.z -= c * 0.18f * hood;
+            }
         }
         P[p] = q + d * (mm * hw);
     }
@@ -4615,6 +4644,9 @@ Body generate(const Params& design_params) {
         const float lf = fold(params.face[std::size_t(FaceShape::LidFold)]),
                     ls = fold(params.face_side[std::size_t(FaceShape::LidFold)]);
         body.lid_fold = {std::clamp(lf + ls, -1.0f, 1.0f), std::clamp(lf - ls, -1.0f, 1.0f)};
+        const float lc = fold(params.face[std::size_t(FaceShape::LidCrease)]),
+                    cs = fold(params.face_side[std::size_t(FaceShape::LidCrease)]);
+        body.lid_crease = {std::clamp(lc + cs, -1.0f, 1.0f), std::clamp(lc - cs, -1.0f, 1.0f)};
     }
     apply_head_size(body, params.head_size);
     detail::mimic_apply_age(body, params);
