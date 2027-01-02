@@ -148,6 +148,9 @@ struct LocSpec {
     std::uint32_t samples{40};
     std::uint32_t seed{1};
     bool bundle{true}; // ADR-1117: each loc's fibres ride its core (a zero-width leader curve)
+    // Optional per root (ADR-2674): the loc's centreline, root first (at least 2 points), in place
+    // of the hanging one; `length` and `lift` then do not apply to that root's loc.
+    std::span<const std::vector<math::Vec3>> cores;
 };
 
 [[nodiscard]] CurveBuffer locs(const LocSpec& spec);

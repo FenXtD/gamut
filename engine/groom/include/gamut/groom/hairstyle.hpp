@@ -42,6 +42,11 @@ namespace gamut::groom {
 
 enum class Parting : std::uint8_t { None, Center, Side, Zigzag };
 enum class Gather : std::uint8_t { None, Ponytail, Pigtails, Bun, HalfUp };
+// Sectioned styles (ADR-2674): the scalp is parted into sections and each section's hair is
+// worked into one rope. Locs are matted ropes (LocSpec), box braids hang as three-strand plaits
+// from square-ish sections, and cornrows are underhand (Dutch) plaits laid along the scalp from
+// the front hairline to the nape in rows, picking up the row's hair as they go (BraidSpec feed).
+enum class Sections : std::uint8_t { None, Locs, Braids, Cornrows };
 
 // Lengths are metres of hair; positions on the head are in head radii (the fitted scalp sphere)
 // measured from its centre: x to the head's left, y up, z forward.
@@ -82,6 +87,12 @@ struct Hairstyle {
     float bun_radius{0.035f};   // metres
     float loose{0.0f};          // face-framing pieces left out of the gather (0 .. 1)
     float half_up{0.55f};       // half-up: roots above this height (head radii) are gathered
+    // ---- Sectioned styles (ADR-2674): the gather, parting, fringe and curl settings are not used;
+    // the length field, the comb (for locs and box braids) and the colour are.
+    Sections sections{Sections::None};
+    float section_size{0.022f}; // metres between section centres (cornrows: between rows)
+    float rope_radius{0.005f};  // metres: a loc's or a braid's radius
+    float braid_pitch{0.02f};   // metres of braid per full crossing cycle (locs: per fibre coil turn)
     // ---- Texture and colour
     bool curly{false};
     CurlType curl{CurlType::I};
@@ -105,7 +116,7 @@ struct Hairstyle {
 // The preset hairstyles by name ("long_straight", "center_part", "side_part", "bob", "a_line_bob",
 // "pixie", "buzz", "crew_cut", "undercut", "slick_back", "bangs", "curtain_bangs", "shag",
 // "wavy", "curly", "coily", "afro", "ponytail", "high_ponytail", "pigtails", "bun", "half_up",
-// "mohawk", "mullet").
+// "mohawk", "mullet", "locs", "box_braids", "cornrows").
 [[nodiscard]] std::span<const std::string_view> hairstyle_names() noexcept;
 // Errors for an unknown name.
 [[nodiscard]] Result<Hairstyle> hairstyle_preset(std::string_view name);

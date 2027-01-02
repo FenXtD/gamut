@@ -9,6 +9,7 @@
 #include "gamut/groom/fibre_bsdf.hpp"
 #include "gamut/groom/field.hpp"
 #include "gamut/groom/groom.hpp"
+#include "hairstyle_ropes.hpp"
 #include "mimic_scalp.hpp"
 
 #include <algorithm>
@@ -392,6 +393,188 @@ void curl_guide(std::vector<Vec3>& pts, Vec3 n0, float radius, float pitch, floa
     }
 }
 
+// The scalp layer's style before the curl settings: segments, widths, density, clumps and colour.
+Style scalp_style(const Hairstyle& hs, const HairstyleOptions& o, double cm2) {
+    Style st = region_style(Region::Scalp);
+    st.segments = std::clamp(o.segments, 4u, kMaxGuideSegments);
+    st.root_width = std::max(o.strands.root_width_mm, 0.005f) * 1e-3f;
+    st.tip_width = st.root_width * 0.3f;
+    st.max_strands = static_cast<std::uint32_t>(std::clamp(double(o.strands.strands_per_cm2) * cm2, 1.0, double(std::max(o.strands.max_strands, 1u))));
+    st.density = static_cast<float>(st.max_strands / std::max(cm2, 1e-3)) * 4.0f;
+    st.clump = std::clamp(hs.clump, 0.0f, 1.0f);
+    st.clump_shape = 1.6f;
+    st.sub_clump = std::clamp(hs.sub_clump, 0.0f, 1.0f);
+    st.sub_clump_shape = 0.8f;
+    st.sub_clump_size = 0.0035f;
+    st.frizz = std::clamp(hs.frizz, 0.0f, 0.5f);
+    st.root_color = hs.root_color, st.tip_color = hs.tip_color;
+    if (hs.eumelanin >= 0) {
+        // The look development shading's azimuthal roughness (LookdevSettings::beta_n).
+        const auto color = [](float eu, float ph) {
+            const fibre::Rgb c = fibre::color_from_absorption(fibre::absorption_from_melanin(eu, ph), 0.38f);
+            return Vec3{c.r, c.g, c.b};
+        };
+        const float ph = std::max(hs.pheomelanin, 0.0f);
+        st.root_color = color(hs.eumelanin, ph);
+        st.tip_color = color(hs.eumelanin * (1.0f - std::clamp(hs.tip_lighten, 0.0f, 0.9f)), ph);
+    }
+    st.color_variation = 0.12f;
+    st.edge_length = std::max(hs.edge_length, 0.0f);
+    return st;
+}
+
+// ---- Sectioned styles (ADR-2674)
+
+// Locs, box braids and cornrows: the scalp roots are parted into sections, one rope is laid per
+// section with the structure generators (ADR-1116, ADR-1118), and the ropes grow as one layer of
+// lock strands bound to the scalp; the scalp between the sections stays bare, as it is parted.
+Result<MimicGroom> grow_sectioned(const anatomy::Body& body, const Hairstyle& hs, const HairstyleOptions& o,
+                                  const anatomy::mimic::HairScalp& scalp, const Tracer& tr) {
+    const auto fail = [](std::string m) { return make_error(ErrorCode::InvalidArgument, "grow_hairstyle: " + m); };
+    const Frame& f = tr.col.f;
+    const float size = std::clamp(hs.section_size, 0.006f, 0.08f);
+    const float rope = std::clamp(hs.rope_radius, 0.0015f, 0.02f);
+    const float pitch = std::clamp(hs.braid_pitch, 0.004f, 0.1f);
+
+    // The usable roots (clipped sides take no section: a sectioned style has no stubble layer).
+    std::vector<std::size_t> cand;
+    float lowest = 1e9f;
+    for (std::size_t i = 0; i < scalp.roots.size(); ++i) {
+        if (scalp.mask[i] < 0.08f) continue;
+        const Vec3 q = f.local(scalp.roots[i]);
+        if ((hs.undercut > -8.0f && q.y < hs.undercut) || (hs.strip > 0 && (std::abs(q.x) > hs.strip || q.y < -0.25f))) continue;
+        cand.push_back(i);
+        lowest = std::min(lowest, scalp.roots[i].y);
+    }
+    if (cand.empty()) return fail("no usable root");
+    // Pushes a traced path out to `off` off the skin (a rope's own bulk), easing in over the first points.
+    const auto stand_off = [&](std::vector<Vec3>& pts, float off, std::size_t ease) {
+        for (std::size_t k = 1; k < pts.size(); ++k) {
+            Vec3 n;
+            const float d = tr.col.sample(pts[k], n);
+            const float want = off * std::min(1.0f, float(k) / float(std::max<std::size_t>(ease, 1)));
+            if (d < want) pts[k] = pts[k] + n * (want - d);
+        }
+    };
+
+    std::vector<detail::Rope> ropes;
+    detail::RopeKind kind = detail::RopeKind::Locs;
+    if (hs.sections == Sections::Locs || hs.sections == Sections::Braids) {
+        kind = hs.sections == Sections::Locs ? detail::RopeKind::Locs : detail::RopeKind::Braids;
+        // Section centres: roots at least `size` apart, taken in a hashed order so the parting
+        // pattern is irregular like a braider's, but the same for the same head.
+        std::vector<std::size_t> order = cand;
+        std::sort(order.begin(), order.end(), [](std::size_t a, std::size_t b) {
+            return mix(static_cast<std::uint32_t>(a) * 0x9E3779B1u) < mix(static_cast<std::uint32_t>(b) * 0x9E3779B1u);
+        });
+        std::vector<std::size_t> centres;
+        for (const std::size_t i : order) {
+            bool near = false;
+            for (const std::size_t c : centres)
+                if (math::length(scalp.roots[c] - scalp.roots[i]) < size) {
+                    near = true;
+                    break;
+                }
+            if (!near) centres.push_back(i);
+        }
+        // Each rope follows the comb: its core is the traced path of the section's centre root.
+        for (const std::size_t i : centres) {
+            const auto id = static_cast<std::uint32_t>(i);
+            const Vec3 root = scalp.roots[i];
+            Traced t = tr.trace(root, scalp.normals[i], id, kMain, -1, tr.root_length(f.local(root), hash01(id, 1)));
+            if (t.points.size() < 3) continue;
+            stand_off(t.points, rope, 4);
+            detail::Rope r;
+            r.path = std::move(t.points);
+            r.normal = scalp.normals[i];
+            r.catchment = size * 0.4f; // the section's hair is gathered into the braid at its root
+            r.seed = o.strands.seed * 7919u + id;
+            ropes.push_back(std::move(r));
+        }
+        if (ropes.empty()) return fail("no section could be traced");
+    } else {
+        // Cornrows: rows front to back, a row every `size` across the head, each laid on the scalp
+        // from the row's front hairline root to its lowest root behind, then hanging on for the
+        // rest of the style's length.
+        kind = detail::RopeKind::Cornrows;
+        float x0 = 1e9f, x1 = -1e9f;
+        for (const std::size_t i : cand) {
+            const float x = f.local(scalp.roots[i]).x;
+            x0 = std::min(x0, x), x1 = std::max(x1, x);
+        }
+        const int rows = std::clamp(static_cast<int>(std::lround((x1 - x0) * f.r / size)), 2, 40);
+        const float band = (x1 - x0) / static_cast<float>(rows);
+        for (int r = 0; r < rows; ++r) {
+            const float lo = x0 + band * static_cast<float>(r), hi = lo + band + (r + 1 == rows ? 1e-3f : 0.0f);
+            std::size_t front = cand.size(), back = cand.size();
+            float best_f = -1e9f, best_b = 1e9f;
+            for (std::size_t k = 0; k < cand.size(); ++k) {
+                const Vec3 q = f.local(scalp.roots[cand[k]]);
+                if (q.x < lo || q.x >= hi) continue;
+                if (const float v = q.z + 0.3f * q.y; v > best_f) best_f = v, front = k;
+                if (q.z < 0.2f)
+                    if (const float v = q.y + 0.4f * q.z; v < best_b) best_b = v, back = k;
+            }
+            if (front == cand.size() || back == cand.size() || front == back) continue;
+            detail::Rope rp;
+            rp.from = scalp.roots[cand[front]], rp.to = scalp.roots[cand[back]];
+            if (math::length(rp.from - rp.to) < size) continue;
+            const auto id = static_cast<std::uint32_t>(cand[back]);
+            const float L = tr.root_length(f.local(rp.to), hash01(id, 1));
+            // The row's length over the head, roughly: the arc between its ends on the head sphere.
+            const Vec3 a = unit(rp.from - f.c, f.up), b = unit(rp.to - f.c, f.up);
+            const float over = std::acos(std::clamp(math::dot(a, b), -1.0f, 1.0f)) * f.r;
+            if (L > over + 0.02f) {
+                // On past the nape, combed straight back and behind the ears so it hangs down the
+                // back rather than forward over a shoulder.
+                Hairstyle back_comb = hs;
+                back_comb.sweep_back = 1.0f, back_comb.tuck = 1.0f, back_comb.lift = 0.0f;
+                const Tracer behind{back_comb, tr.col, tr.step, {}};
+                Traced t = behind.trace(rp.to, scalp.normals[cand[back]], id, kMain, -1, L - over);
+                stand_off(t.points, rope * 0.7f, 1);
+                rp.path = std::move(t.points);
+            }
+            rp.normal = scalp.normals[cand[front]];
+            rp.catchment = band * f.r * 0.5f;
+            rp.seed = o.strands.seed * 7919u + static_cast<std::uint32_t>(r);
+            ropes.push_back(std::move(rp));
+        }
+        if (ropes.empty()) return fail("no cornrow row could be laid");
+    }
+    detail::RopeHead head;
+    head.centre = f.c, head.up = f.up, head.forward = f.fwd, head.radius = f.r;
+    // The scalp field is only valid near the head (it saturates and its gradient vanishes further
+    // out), as in the Collider: further out the head sphere's distance stands in. Ropes keep off
+    // the head skin with it; the traced cores already keep off the shoulders.
+    head.skin = [field = scalp.distance, c = f.c, r = f.r](Vec3 p) {
+        const float l = math::length(p - c);
+        return l < r * 1.45f ? field(p) : l - r;
+    };
+    const detail::RopeCurves curves = detail::build_ropes(kind, head, ropes, rope, pitch, std::clamp(hs.frizz, 0.0f, 0.5f), o.strands.seed);
+    if (curves.first.size() < 2) return fail("no rope was built");
+
+    auto surf = detail::mimic_scalp_surface(body, lowest, o.strands.hairline_mm);
+    if (!surf) return surf.error();
+    auto& ms = surf.value();
+    Style st = scalp_style(hs, o, ms.cm2);
+    // A plait needs about six points per crossing cycle to keep its weave.
+    st.segments = std::clamp(std::max(st.segments, static_cast<std::uint32_t>(std::ceil(curves.longest / pitch * 6.0f))), 4u, kMaxGuideSegments);
+    // A structure's fibres are already where they should be (as structure_layer).
+    st.clump = 0, st.sub_clump = 0, st.frizz = 0, st.edge_length = 0, st.curl_radius = 0, st.curl_frequency = 0;
+    ms.sel.surface.mask = ms.mask;
+    auto layer = layer_from_curves(ms.sel.surface, curves.view(), st, o.strands.seed, "scalp");
+    ms.sel.surface.mask.clear();
+    if (!layer) return layer.error();
+    layer.value().region = Region::Scalp;
+    MimicGroom out;
+    out.groom.name = hs.name;
+    out.groom.layers.push_back(std::move(layer).value());
+    out.scalp = std::move(ms.sel);
+    out.locks = ropes.size();
+    out.scalp_area_cm2 = static_cast<float>(ms.cm2);
+    return out;
+}
+
 // ---- Presets
 
 Hairstyle preset(std::string_view n) {
@@ -471,6 +654,21 @@ Hairstyle preset(std::string_view n) {
     } else if (n == "mohawk") {
         h.length = 0.12f, h.strip = 0.22f, h.undercut_length = 0.003f, h.stiffness = 0.95f, h.lift = 0.9f, h.gravity = 0.3f,
         h.clump = 0.7f, h.sub_clump = 0.5f, h.volume = 0.3f;
+    } else if (n == "locs") {
+        // Shoulder-length locs about 2 cm apart, 1 cm across (ADR-2674).
+        h.eumelanin = 4.5f, h.pheomelanin = 0.05f;
+        h.sections = Sections::Locs, h.length = 0.3f, h.fringe_length = 0.22f, h.side_length = 0.26f, h.section_size = 0.022f,
+        h.rope_radius = 0.005f, h.braid_pitch = 0.012f, h.length_variation = 0.15f, h.volume = 0.4f, h.lift = 0.25f,
+        h.stiffness = 0.35f, h.tuck = 0.3f, h.frizz = 0.03f;
+    } else if (n == "box_braids") {
+        h.eumelanin = 5.0f, h.pheomelanin = 0.05f;
+        h.sections = Sections::Braids, h.length = 0.45f, h.fringe_length = 0.35f, h.section_size = 0.018f, h.rope_radius = 0.0035f,
+        h.braid_pitch = 0.014f, h.length_variation = 0.04f, h.volume = 0.35f, h.lift = 0.15f, h.stiffness = 0.3f, h.tuck = 0.4f,
+        h.sweep_back = 0.3f, h.frizz = 0.01f;
+    } else if (n == "cornrows") {
+        h.eumelanin = 5.0f, h.pheomelanin = 0.05f;
+        h.sections = Sections::Cornrows, h.length = 0.34f, h.section_size = 0.018f, h.rope_radius = 0.004f, h.braid_pitch = 0.016f,
+        h.length_variation = 0.0f, h.volume = 0.3f, h.frizz = 0.01f;
     } else if (n == "mullet") {
         h.eumelanin = 0.9f, h.pheomelanin = 0.6f;
         h.length = 0.07f, h.fringe_length = 0.06f, h.side_length = 0.03f, h.nape_length = 0.26f, h.volume = 0.6f, h.lift = 0.3f,
@@ -479,10 +677,11 @@ Hairstyle preset(std::string_view n) {
     return h;
 }
 
-constexpr std::array<std::string_view, 24> kNames{"long_straight", "center_part", "side_part", "bob", "a_line_bob", "pixie",
+constexpr std::array<std::string_view, 27> kNames{"long_straight", "center_part", "side_part", "bob", "a_line_bob", "pixie",
                                                   "buzz", "crew_cut", "undercut", "slick_back", "bangs", "curtain_bangs",
                                                   "shag", "wavy", "curly", "coily", "afro", "ponytail",
-                                                  "high_ponytail", "pigtails", "bun", "half_up", "mohawk", "mullet"};
+                                                  "high_ponytail", "pigtails", "bun", "half_up", "mohawk", "mullet",
+                                                  "locs", "box_braids", "cornrows"};
 
 } // namespace
 
@@ -532,6 +731,7 @@ Result<MimicGroom> grow_hairstyle(const anatomy::Body& body, const Hairstyle& hs
 
     // Ties.
     Tracer tr{hs, col, std::clamp(o.step_mm, 0.5f, 10.0f) * 1e-3f, {}};
+    if (hs.sections != Sections::None) return grow_sectioned(body, hs, o, scalp, tr);
     const bool gather = hs.gather != Gather::None;
     if (gather) {
         const float th = tr.lerp(-0.45f, 1.35f, std::clamp(hs.tie_height, 0.0f, 1.0f));
@@ -640,31 +840,7 @@ Result<MimicGroom> grow_hairstyle(const anatomy::Body& body, const Hairstyle& hs
     auto& ms = surf.value();
     const double cm2 = ms.cm2;
 
-    Style st = region_style(Region::Scalp);
-    st.segments = std::clamp(o.segments, 4u, kMaxGuideSegments);
-    st.root_width = std::max(o.strands.root_width_mm, 0.005f) * 1e-3f;
-    st.tip_width = st.root_width * 0.3f;
-    st.max_strands = static_cast<std::uint32_t>(std::clamp(double(o.strands.strands_per_cm2) * cm2, 1.0, double(std::max(o.strands.max_strands, 1u))));
-    st.density = static_cast<float>(st.max_strands / std::max(cm2, 1e-3)) * 4.0f;
-    st.clump = std::clamp(hs.clump, 0.0f, 1.0f);
-    st.clump_shape = 1.6f;
-    st.sub_clump = std::clamp(hs.sub_clump, 0.0f, 1.0f);
-    st.sub_clump_shape = 0.8f;
-    st.sub_clump_size = 0.0035f;
-    st.frizz = std::clamp(hs.frizz, 0.0f, 0.5f);
-    st.root_color = hs.root_color, st.tip_color = hs.tip_color;
-    if (hs.eumelanin >= 0) {
-        // The look development shading's azimuthal roughness (LookdevSettings::beta_n).
-        const auto color = [](float eu, float ph) {
-            const fibre::Rgb c = fibre::color_from_absorption(fibre::absorption_from_melanin(eu, ph), 0.38f);
-            return Vec3{c.r, c.g, c.b};
-        };
-        const float ph = std::max(hs.pheomelanin, 0.0f);
-        st.root_color = color(hs.eumelanin, ph);
-        st.tip_color = color(hs.eumelanin * (1.0f - std::clamp(hs.tip_lighten, 0.0f, 0.9f)), ph);
-    }
-    st.color_variation = 0.12f;
-    st.edge_length = std::max(hs.edge_length, 0.0f);
+    Style st = scalp_style(hs, o, cm2);
     st.curl_radius = 0, st.curl_frequency = 0;
     if (curl_r > 0) {
         // Locks spiral at the guide level; clump the strands to their lock early so it reads as a

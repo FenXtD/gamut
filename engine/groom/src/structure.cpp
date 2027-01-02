@@ -354,7 +354,7 @@ CurveBuffer braid(const BraidSpec& spec) {
                     Vec3 q = head.head.centre + slerp_dir(rn, jn, t, head.up) * r;
                     // On a real head: the same path laid over the skin, rising into the bundle.
                     if (head.skin && m > 0)
-                        q = math::lerp(onto(q, head, head.clearance * std::min(t * 4.0f, 1.0f)), q, smooth(t));
+                        q = outside(math::lerp(onto(q, head, head.clearance * std::min(t * 4.0f, 1.0f)), q, smooth(t)), head);
                     fibre.push_back(m == 0 ? root : q);
                 }
             }
@@ -533,7 +533,9 @@ CurveBuffer locs(const LocSpec& spec) {
         const Vec3 down = unit(head.up) * -1.0f;
         const Vec3 dir = unit(math::lerp(down, rn, std::clamp(spec.lift, 0.0f, 1.0f) * 0.7f + 0.3f), rn);
         const float deficit = std::min(math::length(root - head.head.centre) - head.head.radius - head.clearance, 0.0f);
-        const std::vector<Vec3> core = hanging(root, dir, len, spec.hang, head, samples, rope, deficit);
+        const bool given = i < spec.cores.size() && spec.cores[i].size() >= 2;
+        std::vector<Vec3> core = given ? resample_curve(spec.cores[i], samples) : hanging(root, dir, len, spec.hang, head, samples, rope, deficit);
+        if (given) core[0] = root;
         const Frames f = transport(core, head.forward);
         const std::uint32_t lead = spec.bundle ? out.add(core, rn, 0.0f, 0.0f) : kNoLeader;
         for (std::uint32_t k = 0; k < fibres; ++k) {

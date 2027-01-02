@@ -311,3 +311,109 @@ TEST_CASE("ADR-2671: a look's haircut grows as strands in the look's hair colour
     look.hair_style = mimic::HairStyle::None;
     CHECK_FALSE(mimic_look_groom(design, look, "x", o, false).ok());
 }
+
+namespace {
+
+// Nearest distance from `p` to the polyline `c`.
+float to_curve(Vec3 p, const std::vector<Vec3>& c) {
+    float best = 1e9f;
+    for (std::size_t i = 1; i < c.size(); ++i) {
+        const Vec3 a = c[i - 1], ab = c[i] - a;
+        const float t = std::clamp(math::dot(p - a, ab) / std::max(math::dot(ab, ab), 1e-12f), 0.0f, 1.0f);
+        best = std::min(best, math::length(p - (a + ab * t)));
+    }
+    return best;
+}
+
+float arc_of(const std::vector<Vec3>& c) {
+    float l = 0;
+    for (std::size_t i = 1; i < c.size(); ++i) l += math::length(c[i] - c[i - 1]);
+    return l;
+}
+
+} // namespace
+
+TEST_CASE("ADR-2674: locs, box braids and cornrows grow as sectioned ropes that keep off the head and the face") {
+    mimic::HairOptions ho;
+    ho.style = mimic::HairStyle::Long;
+    mimic::HairScalp scalp;
+    REQUIRE(mimic::hair_scalp(bald_head(), ho, scalp, 6.0f));
+    for (const std::string_view name : {"locs", "box_braids", "cornrows"}) {
+        const Hairstyle hs = hairstyle_preset(name).value();
+        const Grown g = grow(hs, 20.0f);
+        REQUIRE(g.groom.groom.layers.size() == 1);
+        const Layer& l = g.groom.groom.layers[0];
+        // Every fibre rides its rope's core (ADR-1117), so a rope simulates as one.
+        std::size_t cores = 0, fibres = 0, held = 0;
+        float thickest = 0, deepest = 1e9f, ratio = 0;
+        std::vector<float> row_span;
+        for (const Guide& gd : l.guides) {
+            // The scalp field measures the skin only near the head (it saturates further out).
+            for (std::size_t i = 1; i < gd.points.size(); ++i)
+                if (math::length(gd.points[i] - scalp.centre) < scalp.radius * 1.3f) deepest = std::min(deepest, scalp.distance(gd.points[i]));
+            if (gd.leader == kNoLeader) {
+                ++cores;
+                continue;
+            }
+            ++fibres;
+            held += gd.tie > 0;
+            const auto& core = l.guides[gd.leader].points;
+            // Past where it joins the rope (a fibre fed in across the scalp runs to it first).
+            float s = 0;
+            bool joined = false;
+            for (std::size_t i = 1; i < gd.points.size(); ++i) {
+                s += math::length(gd.points[i] - gd.points[i - 1]);
+                const float dd = to_curve(gd.points[i], core);
+                joined = joined || dd < hs.rope_radius;
+                if (joined && s > 0.01f) thickest = std::max(thickest, dd);
+            }
+            ratio += arc_of(gd.points) / std::max(arc_of(core), 1e-4f);
+        }
+        ratio /= float(std::max<std::size_t>(fibres, 1));
+        // The roots of each cornrow's fibres: how far along its row they are picked up.
+        float span = 0;
+        if (name == "cornrows") {
+            std::vector<std::vector<Vec3>> roots(l.guides.size());
+            for (const Guide& gd : l.guides)
+                if (gd.leader != kNoLeader) roots[gd.leader].push_back(gd.root);
+            std::size_t rows = 0;
+            for (const auto& r : roots) {
+                if (r.empty()) continue;
+                float s = 0;
+                for (const Vec3& a : r)
+                    for (const Vec3& b : r) s = std::max(s, math::length(a - b));
+                span += s, ++rows;
+            }
+            span /= float(std::max<std::size_t>(rows, 1));
+        }
+        const std::size_t face = over_face(g.sb);
+        MESSAGE(name << ": " << g.groom.locks << " sections, " << cores << " cores, " << fibres << " fibres, " << g.sb.strands
+                     << " strands; fibres at most " << thickest * 1000 << " mm off their core (rope radius " << hs.rope_radius * 1000
+                     << " mm), " << ratio << "x the core's length, deepest guide point " << deepest * 1000 << " mm off the skin, "
+                     << held << " fibres held to the head, " << face << " strand points over the face"
+                     << (name == "cornrows" ? ", fibres picked up over " + std::to_string(span * 1000) + " mm of each row" : ""));
+        CHECK(cores == g.groom.locks);
+        CHECK(fibres > cores * 5);
+        CHECK(deepest > -0.0015f);
+        CHECK(face < g.sb.points.size() / 20000 + 5);
+        // Fibres stay inside their rope: the loc's radius, a plait's crossing half-width plus a bundle.
+        CHECK(thickest < hs.rope_radius * 1.6f + 0.002f);
+        if (name == "locs") {
+            CHECK(g.groom.locks > 50);
+            CHECK(g.groom.locks < 400);
+            CHECK(ratio > 1.05f); // each fibre coils round the core
+        } else if (name == "box_braids") {
+            CHECK(g.groom.locks > 80);
+            CHECK(ratio > 1.02f); // woven: the bundles cross over the middle
+        } else {
+            CHECK(g.groom.locks >= 6);
+            CHECK(g.groom.locks <= 14);
+            CHECK(held > fibres * 3 / 4); // laid on the scalp
+            CHECK(span > 0.08f);          // fed in along the row, not rooted in one spot
+        }
+        // The same head grows the same ropes.
+        const Grown again = grow(hs, 20.0f);
+        REQUIRE(again.groom.groom.layers[0].guides.size() == l.guides.size());
+        CHECK(again.groom.groom.layers[0].guides.back().points == l.guides.back().points);
+    }
+}
