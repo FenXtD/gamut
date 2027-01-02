@@ -423,3 +423,70 @@ TEST_CASE("groom: baked strand occlusion darkens inner hair, not the outer layer
     auto brows = grow_layer(scalp(), Region::Eyebrows, region_style(Region::Eyebrows), 3);
     if (brows.ok() && !brows->strands.empty()) CHECK(brows->strands[0].occlusion[0] == 1.0f);
 }
+
+// ADR-2626: long hair grown on a sphere head falls along it instead of standing off it like a wig,
+// keeps its segment lengths and stays outside the head; short hair is unchanged.
+TEST_CASE("groom: drape lays long hair along the head sphere and leaves short hair alone (ADR-2626)") {
+    const Surface s = scalp();
+    const auto standoff = [&](float len, float drape, float* min_gap) {
+        Style st = region_style(Region::Scalp);
+        st.length = len, st.drape = drape;
+        auto layer = grow_layer(s, Region::Scalp, st, 7);
+        REQUIRE(layer.ok());
+        const Sphere head = fit_sphere(std::span<const Vec3>(s.positions));
+        double sum = 0;
+        std::size_t n = 0;
+        float gap = 1e9f;
+        for (const Guide& g : layer->guides) {
+            const float seg = len / static_cast<float>(st.segments);
+            for (std::size_t k = 1; k < g.points.size(); ++k) {
+                CHECK(length(g.points[k] - g.points[k - 1]) == doctest::Approx(seg).epsilon(1e-3));
+                const float h = length(g.points[k] - head.centre) - head.radius;
+                gap = std::min(gap, h);
+                sum += h, ++n;
+            }
+        }
+        if (min_gap) *min_gap = gap;
+        return sum / double(n);
+    };
+    float gap = 0;
+    const double wig = standoff(0.2f, 0.0f, nullptr), draped = standoff(0.2f, 1.0f, &gap);
+    MESSAGE("20 cm hair: mean height over the head " << wig * 1000 << " mm, draped " << draped * 1000 << " mm");
+    CHECK(draped < wig * 0.6);
+    CHECK(gap > 0.0f);
+    CHECK(standoff(0.07f, 1.0f, nullptr) == doctest::Approx(standoff(0.07f, 0.0f, nullptr)));
+}
+
+// ADR-2627: frizz is spread over the strands as hair is, mostly smooth with a few flyaways, rather
+// than every strand equally fuzzy.
+TEST_CASE("groom: frizz leaves most strands smooth and sends a few flying (ADR-2627)") {
+    const Surface s = scalp();
+    Style st = region_style(Region::Scalp);
+    st.frizz = 0.08f;
+    auto layer = grow_layer(s, Region::Scalp, st, 21);
+    REQUIRE(layer.ok());
+    Layer calm = *layer;
+    calm.style.frizz = 0;
+    const std::vector<Vec3> g = guide_points(*layer);
+    StrandBuffer a, b;
+    deform_strands(*layer, g, Lod{}, a);
+    deform_strands(calm, g, Lod{}, b);
+    REQUIRE(a.points.size() == b.points.size());
+    std::vector<float> dev;
+    for (std::uint32_t i = 0; i < a.strands; ++i) {
+        float m = 0;
+        for (std::uint32_t k = 0; k < a.points_per_strand; ++k) {
+            const Vec4 p = a.points[i * a.points_per_strand + k], q = b.points[i * b.points_per_strand + k];
+            m = std::max(m, length(Vec3{p.x - q.x, p.y - q.y, p.z - q.z}));
+        }
+        dev.push_back(m);
+    }
+    std::sort(dev.begin(), dev.end());
+    const float median = dev[dev.size() / 2], p98 = dev[dev.size() * 98 / 100];
+    const std::size_t wild = std::count_if(dev.begin(), dev.end(), [&](float d) { return d > median * 3.0f; });
+    MESSAGE("frizz deviation: median " << median * 1000 << " mm, 98th percentile " << p98 * 1000 << " mm, "
+                                        << wild << " of " << dev.size() << " strands over 3x the median");
+    CHECK(p98 > median * 4.0f);
+    CHECK(wild > dev.size() / 50);
+    CHECK(wild < dev.size() / 8);
+}

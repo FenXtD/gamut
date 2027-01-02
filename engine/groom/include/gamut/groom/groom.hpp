@@ -63,6 +63,10 @@ struct Style {
     // of falling over the face. 0 = comb everywhere.
     float sweep{0.0f};
     float droop{0.35f};            // bend of the rest shape toward -Y (negative curls up)
+    // ADR-2626: 0..1 of the way strands longer than about 9 cm are pulled down onto the head
+    // sphere while growing (the band the hair beneath fills), so long hair falls along the skull
+    // instead of standing off it. Mesh heads with a distance field always hug it (ADR-1505).
+    float drape{0.0f};
     bool collide{true};            // keep guides outside the fitted head sphere while growing
     float clump{0.35f};            // pull toward the clump guide at the tip (0..1)
     float clump_shape{1.5f};       // >1 keeps roots loose and clumps the ends
@@ -76,13 +80,18 @@ struct Style {
     // 0 a round helix .. 1 a flat S-wave (ADR-1124): the curl's second axis shrinks by this much, so
     // wavy hair (types II-IV) waves in one plane, as it does, while coils stay round.
     float curl_flatness{0.0f};
-    float frizz{0.03f};            // random displacement toward the tip, fraction of length
+    // Random displacement toward the tip, fraction of length. ADR-2627: it is spread over the
+    // strands as real hair is, smooth and a few flyaways: 6% of strands (by seed) frizz 3x, the rest
+    // 0.4x (kFrizz*), so the mean is about 0.56x and the outline is not uniformly fuzzy.
+    float frizz{0.03f};
     math::Vec3 root_color{0.045f, 0.032f, 0.024f}, tip_color{0.075f, 0.055f, 0.04f};
     float color_variation{0.12f};
     friend bool operator==(const Style&, const Style&) = default;
 };
 
 inline constexpr std::uint32_t kMaxRenderSegments = 255;
+// ADR-2627: the per-strand frizz spread (also in strand_deform.comp).
+inline constexpr float kFrizzFlyawayShare = 0.06f, kFrizzFlyaway = 3.0f, kFrizzSmooth = 0.4f;
 // Guide segments (ADR-1127: 128, so tightly curled imported locks keep their curl).
 inline constexpr std::uint32_t kMaxGuideSegments = 128;
 // Segments of a render strand: render_segments, or segments when 0.

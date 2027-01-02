@@ -134,7 +134,8 @@ void main() {
             p += (fa * cos(th) + fb * (sin(th) * (1.0 - clamp(u.style2.z, 0.0, 1.0)))) * (u.style0.z * clamp(uu / 0.15, 0.0, 1.0));
         }
         if (u.style1.x > 0.0 && j > 0u) {
-            float amp = u.style1.x * uu * uu;
+            // ADR-2627: most strands are smooth and 6% fly away (kFrizz* in groom.hpp).
+            float amp = u.style1.x * uu * uu * (hash01(r3.w, 0xF122u) < 0.06 ? 3.0 : 0.4);
             p += (fa * (hash01(r3.w, j * 3u) * 2.0 - 1.0) + ft * (hash01(r3.w, j * 3u + 1u) * 2.0 - 1.0) +
                   fb * (hash01(r3.w, j * 3u + 2u) * 2.0 - 1.0)) * amp;
         }

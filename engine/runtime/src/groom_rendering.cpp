@@ -329,7 +329,7 @@ bool GroomCache::build_gpu(render::GpuContext& ctx, LayerState& ls, const groom:
     cmd.submit();
     // Draw bounds: a strand point is a blend of its guides at one parameter, moved by its
     // root-frame offset (any direction), the curl radius and the frizz (three axes).
-    const float spread = authored ? 0.0f : std::max(st.curl_radius, 0.0f) + std::max(st.frizz, 0.0f) * st.length * 1.7321f;
+    const float spread = authored ? 0.0f : std::max(st.curl_radius, 0.0f) + std::max(st.frizz, 0.0f) * groom::kFrizzFlyaway * st.length * 1.7321f;
     // Authored strands: a point lies within its strand's reach of its guides (a little more
     // between knots, where the rotations blend).
     std::vector<float> reach;
@@ -880,7 +880,7 @@ void GroomCache::extract(scene::Scene& scene, GpuAssetCache& assets, render::Sce
                 // strays from its guides.
                 if (ls.reach < 0) {
                     const groom::Style& st = layer.style;
-                    const float spread = std::max(st.curl_radius, 0.0f) + std::max(st.frizz, 0.0f) * st.length * 1.7321f;
+                    const float spread = std::max(st.curl_radius, 0.0f) + std::max(st.frizz, 0.0f) * groom::kFrizzFlyaway * st.length * 1.7321f;
                     float off = 0;
                     for (const groom::Strand& sd : layer.strands) off = std::max(off, length(sd.offset));
                     // Widths grow up to 1 / sqrt(0.02) at the farthest strand LOD (more only up to a pixel, ADR-1926).

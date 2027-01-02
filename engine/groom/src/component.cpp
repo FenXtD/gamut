@@ -129,6 +129,7 @@ Groom grow_regions(const GroomComponent& c, Surface& surface, const Sphere& sphe
             // denser so the skin does not show through; the procedural head keeps its preset.
             st.sweep = 0.8f, st.lift = 0.25f, st.density = 100, st.tip_width = 0.00006f;
         }
+        if (r == Region::Scalp && !cranium) st.drape = 1.0f; // ADR-2626: the procedural head's sphere
         // Presets are authored for an adult head (~0.11 m); keep proportions on other sizes.
         st.length *= finite_pos(c.length_scale, 1.0f) * size;
         st.guide_spacing *= size;

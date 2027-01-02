@@ -212,6 +212,18 @@ std::vector<Vec3> grow_shape(Vec3 root, Vec3 normal, const Style& st, const Sphe
             const float dist = length(r);
             const float min_r = head.radius + margin * (static_cast<float>(k + 1) / static_cast<float>(segs));
             if (dist < min_r && dist > 1e-6f) p = head.centre + r * (min_r / dist);
+            // ADR-2626: long hair lies on the head. Past about 9 cm a strand is heavier than its
+            // root's stiffness holds up, so it falls along the skull instead of standing off it
+            // like a wig: the same band as the field path (ADR-1505) pulls it down to the hair
+            // beneath while the sphere is within reach. Short hair (the 7 cm preset) is unchanged.
+            const float total = seg * static_cast<float>(segs);
+            const float w = std::clamp(st.drape, 0.0f, 1.0f) * smooth01(0.09f, 0.14f, total);
+            if (w > 0 && dist > 1e-6f) {
+                const float t = static_cast<float>(k + 1) / static_cast<float>(segs);
+                const float hi = min_r + 0.002f + std::clamp(st.lift, 0.0f, 1.0f) * 0.6f * total * t;
+                const float now = length(p - head.centre);
+                if (now > hi && now < hi + 0.025f) p = head.centre + (p - head.centre) * ((now - w * (now - hi)) / now);
+            }
             p = pts.back() + safe_normalize(p - pts.back(), d) * seg;
         }
         d = safe_normalize(p - pts.back(), d);
@@ -917,8 +929,10 @@ void deform_strands(const Layer& layer, std::span<const Vec3> guides, const Lod&
             }
             if (amp > 0)
                 for (std::size_t l = 0; l < kLanes; ++l) {
-                    const float ha = (hash01(seed[l], j * 3) * 2 - 1) * amp, ht = (hash01(seed[l], j * 3 + 1) * 2 - 1) * amp,
-                                hb = (hash01(seed[l], j * 3 + 2) * 2 - 1) * amp;
+                    // ADR-2627: most strands are smooth and a few fly away.
+                    const float fa = amp * (hash01(seed[l], 0xF122u) < kFrizzFlyawayShare ? kFrizzFlyaway : kFrizzSmooth);
+                    const float ha = (hash01(seed[l], j * 3) * 2 - 1) * fa, ht = (hash01(seed[l], j * 3 + 1) * 2 - 1) * fa,
+                                hb = (hash01(seed[l], j * 3 + 2) * 2 - 1) * fa;
                     px[l] += fax[l] * ha + ftx[l] * ht + fbx[l] * hb;
                     py[l] += fay[l] * ha + fty[l] * ht + fby[l] * hb;
                     pz[l] += faz[l] * ha + ftz[l] * ht + fbz[l] * hb;
@@ -1429,6 +1443,7 @@ json::Value to_json(const Groom& groom) {
         st.set("comb", vec(s.comb));
         st.set("lift", s.lift);
         if (s.sweep != 0) st.set("sweep", s.sweep);
+        if (s.drape != 0) st.set("drape", s.drape);
         st.set("droop", s.droop);
         st.set("collide", s.collide);
         st.set("clump", s.clump);
@@ -1531,6 +1546,7 @@ Result<Groom> from_json(const json::Value& doc) {
         s.comb = vec_of(st["comb"], s.comb);
         s.lift = st["lift"].as_float(s.lift);
         s.sweep = st["sweep"].as_float(0.0f); // absent in files before ADR-1504
+        s.drape = st["drape"].as_float(0.0f); // ADR-2626
         s.droop = st["droop"].as_float(s.droop);
         s.collide = st["collide"].as_bool(s.collide);
         s.clump = st["clump"].as_float(s.clump);
