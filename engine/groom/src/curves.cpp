@@ -119,19 +119,19 @@ void lock_strands(Layer& layer, const std::vector<float>& width, double total, c
         const Surface& sf = *fill;
         std::vector<Strand> extra;
         const std::size_t tris = sf.indices.size() / 3, nv = sf.positions.size();
-        std::vector<double> cdf(tris);
-        double acc = 0;
+        std::vector<double> fill_cdf(tris);
+        double fill_acc = 0;
         for (std::size_t t = 0; t < tris; ++t) {
             const std::uint32_t i0 = sf.indices[t * 3], i1 = sf.indices[t * 3 + 1], i2 = sf.indices[t * 3 + 2];
             const float m = sf.mask.size() == nv ? std::clamp((sf.mask[i0] + sf.mask[i1] + sf.mask[i2]) / 3.0f, 0.0f, 1.0f) : 1.0f;
-            acc += 0.5 * double(math::length(math::cross(sf.positions[i1] - sf.positions[i0], sf.positions[i2] - sf.positions[i0]))) * m;
-            cdf[t] = acc;
+            fill_acc += 0.5 * double(math::length(math::cross(sf.positions[i1] - sf.positions[i0], sf.positions[i2] - sf.positions[i0]))) * m;
+            fill_cdf[t] = fill_acc;
         }
         // Lock discs' area (pi r^2 each) against the masked area: the candidates that land where no
         // disc reaches are kept, so the fill matches the discs' density.
         double disc_area = 0;
         for (const float w : width) disc_area += 0.785398 * double(w) * double(w);
-        const std::size_t candidates = acc > 0 && disc_area > 0 ? static_cast<std::size_t>(std::min(double(n) * acc / disc_area, double(n) * 4.0)) : 0;
+        const std::size_t candidates = fill_acc > 0 && disc_area > 0 ? static_cast<std::size_t>(std::min(double(n) * fill_acc / disc_area, double(n) * 4.0)) : 0;
         // Guide roots on a coarse grid for the nearest-lock query.
         const float cell = 0.01f;
         std::unordered_map<std::uint64_t, std::vector<std::uint32_t>> grid;
@@ -144,9 +144,9 @@ void lock_strands(Layer& layer, const std::vector<float>& width, double total, c
             const auto c = cell_of(layer.guides[g].root);
             grid[key(c[0], c[1], c[2])].push_back(g);
         }
-        for (std::size_t k = 0; k < candidates && acc > 0; ++k) {
-            const double u = uniform() * acc;
-            const std::size_t t = std::min<std::size_t>(static_cast<std::size_t>(std::lower_bound(cdf.begin(), cdf.end(), u) - cdf.begin()), tris - 1);
+        for (std::size_t k = 0; k < candidates && fill_acc > 0; ++k) {
+            const double u = uniform() * fill_acc;
+            const std::size_t t = std::min<std::size_t>(static_cast<std::size_t>(std::lower_bound(fill_cdf.begin(), fill_cdf.end(), u) - fill_cdf.begin()), tris - 1);
             float b1 = uniform(), b2 = uniform();
             if (b1 + b2 > 1) b1 = 1 - b1, b2 = 1 - b2;
             const Vec3 a0 = sf.positions[sf.indices[t * 3]], a1 = sf.positions[sf.indices[t * 3 + 1]], a2 = sf.positions[sf.indices[t * 3 + 2]];
