@@ -822,11 +822,23 @@ TEST_CASE("script: physics.query_mask follows the project's collision matrix (AD
     gc.size = {20, 1, 20};
     gc.layer = 1;
     s.world().add<physics::ColliderComponent>(ground, gc);
+    const Entity ghost = s.create("Ghost"); // a kinematic box on the Ghosts layer, off the ray
+    s.world().get<Transform>(ghost)->position = {5, 3, 0};
+    physics::ColliderComponent ghc;
+    ghc.layer = 2;
+    s.world().add<physics::ColliderComponent>(ghost, ghc);
+    s.world().add<physics::RigidBodyComponent>(ghost, physics::RigidBodyComponent{.type = physics::BodyType::Kinematic});
     sim.tick(s, 1.0f / 60);
     auto q = host.value()->eval(R"lua(
 local down = vector.create(0, -1, 0)
 local top = vector.create(0, 10, 0)
+local ghost = scene.find("Ghost")
 return { ghost = physics.query_mask("Ghosts"), def = physics.query_mask(0),
+         -- ADR-2691: without a mask a ray ignoring the ghost passes through what it passes through.
+         as_ghost_miss = physics.raycast(top, down, 100, nil, ghost) == nil,
+         as_ghost_all_hit = physics.raycast(top, down, 100, physics.mask(), ghost) ~= nil,
+         as_ghost_bnot_hit = physics.raycast(top, down, 100, bit32.bnot(0), ghost) ~= nil,
+         no_ignore_hit = physics.raycast(top, down, 100) ~= nil,
          masked = physics.query_mask("Default", physics.mask("World", 5)),
          ghost_hit = physics.raycast(top, down, 100, physics.query_mask("Ghosts")) == nil,
          default_hit = physics.raycast(top, down, 100, physics.query_mask(0)) ~= nil,
@@ -839,6 +851,10 @@ return { ghost = physics.query_mask("Ghosts"), def = physics.query_mask(0),
 )lua", &s);
     REQUIRE(q.ok());
     CHECK(q.value()["ghost"].as_number() == (0xFFFF & ~(1 << 1)));
+    CHECK(q.value()["as_ghost_miss"].as_bool());
+    CHECK(q.value()["as_ghost_all_hit"].as_bool());
+    CHECK(q.value()["as_ghost_bnot_hit"].as_bool());
+    CHECK(q.value()["no_ignore_hit"].as_bool());
     CHECK(q.value()["def"].as_number() == 0xFFFF);
     CHECK(q.value()["masked"].as_number() == ((1 << 1) | (1 << 5)));
     CHECK(q.value()["ghost_hit"].as_bool());

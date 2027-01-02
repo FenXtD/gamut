@@ -387,8 +387,9 @@ Talks to the scene's Game Rules Behaviour; without one these do nothing.
 Needs a physics world in the scene (`physics.available()`); otherwise queries raise an error.
 
 - `physics.available() -> boolean`
-- `physics.raycast(origin, direction, max_distance = 1000, mask = all, ignore?) -> {entity, point, normal, distance}?`
-- `physics.raycast2d(origin, direction, max_distance = 1000, mask = all, ignore?) -> {entity, point, normal, distance}?`
+- `physics.raycast(origin, direction, max_distance = 1000, mask?, ignore?) -> {entity, point, normal, distance}?`
+- `physics.raycast2d(origin, direction, max_distance = 1000, mask?, ignore?) -> {entity, point, normal, distance}?`
+- Without a `mask`, a raycast that ignores an entity with a collider or character controller sees only what that body would collide with: layers its collider mask and the project's collision matrix allow, on colliders whose own mask allows it back (ADR-2691). So `physics.raycast(eye, forward, 50, nil, self.entity)` passes through everything the entity walks through. Any given mask, `physics.mask()` included, tests only the hit's layer against it, as before; without `ignore` every layer is tested.
 - `physics.overlap_sphere(center, radius, mask?) -> {Entity}`
 - `physics.overlap_box(center, half_extents, rotation?, mask?) -> {Entity}`
 - `physics.overlap_circle(center, radius, mask?) -> {Entity}`: 2D.

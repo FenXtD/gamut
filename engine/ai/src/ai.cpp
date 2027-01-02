@@ -161,7 +161,7 @@ static QueryWorld query_world(Scene& s, Entity e, const Blackboard* bb, std::fun
             const math::Vec3 d = b - a;
             const float dist = math::length(d);
             if (dist < 1e-4f) return true;
-            const auto hit = phys->raycast(a, d / dist, dist, physics::kAllLayers, e);
+            const auto hit = phys->raycast(a, d / dist, dist, physics::kDefaultQueryMask, e); // as the agent collides (ADR-2691)
             return !hit || hit->distance >= dist - 0.05f;
         };
     }

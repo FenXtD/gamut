@@ -23,7 +23,13 @@ physics::PhysicsWorld& check_physics(lua_State* L) {
 
 
 std::uint32_t opt_mask(lua_State* L, int idx) {
-    return opt_bits32(L, idx, physics::kAllLayers); // bit32.bnot(...) masks work (ADR-1432)
+    return opt_bits32(L, idx, physics::kAllLayers) & physics::kAllLayers; // bit32.bnot(...) masks work (ADR-1432)
+}
+
+// Raycasts without a mask filter as their `ignore` entity collides (ADR-2691); a given mask
+// (bit32.bnot results included) keeps the raw layer test.
+std::uint32_t opt_ray_mask(lua_State* L, int idx) {
+    return lua_isnoneornil(L, idx) ? physics::kDefaultQueryMask : opt_mask(L, idx);
 }
 
 
@@ -124,7 +130,7 @@ int physics_layer_name(lua_State* L) {
 int physics_raycast(lua_State* L) {
     auto& w = check_physics(L);
     push_hit(L, w.raycast(check_vec3(L, 1), check_vec3(L, 2), static_cast<float>(luaL_optnumber(L, 3, 1000.0)),
-                          opt_mask(L, 4), opt_entity(L, 5)));
+                          opt_ray_mask(L, 4), opt_entity(L, 5)));
     return 1;
 }
 
@@ -132,7 +138,7 @@ int physics_raycast(lua_State* L) {
 int physics_raycast2d(lua_State* L) {
     auto& w = check_physics(L);
     const math::Vec3 o = check_vec3(L, 1), d = check_vec3(L, 2);
-    push_hit(L, w.raycast_2d({o.x, o.y}, {d.x, d.y}, static_cast<float>(luaL_optnumber(L, 3, 1000.0)), opt_mask(L, 4),
+    push_hit(L, w.raycast_2d({o.x, o.y}, {d.x, d.y}, static_cast<float>(luaL_optnumber(L, 3, 1000.0)), opt_ray_mask(L, 4),
                              opt_entity(L, 5)));
     return 1;
 }

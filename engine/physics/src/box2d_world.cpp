@@ -273,7 +273,11 @@ public:
             float fraction{2.0f};
             b2Vec2 point{}, normal{};
         } ctx{this, ignore, {}};
-        b2QueryFilter filter{kQueryCategory, mask};
+        b2QueryFilter filter{kQueryCategory, mask & kAllLayers};
+        if (mask & kQueryAsIgnored) {
+            // ADR-2691: filter as the ignored body collides; Box2D's query test checks both ways.
+            if (const auto as = query_filter_of(ignore)) filter = {as->categoryBits, as->maskBits & mask & kAllLayers};
+        }
         b2World_CastRay(
             world_, v2(o), translation, filter,
             [](b2ShapeId shape, b2Pos point, b2Vec2 normal, float fraction, void* user) -> float {
@@ -1702,6 +1706,18 @@ private:
                 j.write_broken = true;
             }
         }
+    }
+
+    // The filter of `e`'s collider or character as a query filter, for queries made as it
+    // (ADR-2691); nullopt when it has neither.
+    std::optional<b2QueryFilter> query_filter_of(Entity e) const {
+        if (e.is_null()) return std::nullopt;
+        if (const auto c = chars_.find(e.bits()); c != chars_.end()) return c->second.filter(matrix_);
+        if (const auto b = bodies_.find(e.bits()); b != bodies_.end()) {
+            const std::uint32_t layer = std::min<std::uint32_t>(b->second.collider.layer, 15u);
+            return b2QueryFilter{1ull << layer, static_cast<std::uint64_t>(b->second.collider.mask & matrix_[layer] & 0xFFFFu)};
+        }
+        return std::nullopt;
     }
 
     PhysicsSettings settings_;

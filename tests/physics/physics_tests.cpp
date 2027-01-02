@@ -268,6 +268,69 @@ TEST_CASE("layer_query_mask: queries see what a body on that layer would touch (
     CHECK_FALSE(w->overlap_sphere({0, 0, 0}, 1, w->layer_query_mask(0)).empty());
 }
 
+TEST_CASE("raycasts that ignore an entity filter as its body collides by default (ADR-2691)") {
+    PhysicsSettings s;
+    s.layer_matrix[1] &= ~(1u << 2); // layers 1 and 2 never touch
+    s.layer_matrix[2] &= ~(1u << 1);
+    Scene scene;
+    auto w = make_world(s);
+    const Entity ground = ground_3d(scene);
+    scene.world().get<ColliderComponent>(ground)->layer = 1;
+    const Entity g2 = ground_2d(scene);
+    scene.world().get<Collider2DComponent>(g2)->layer = 1;
+    // Bodies on layer 2 (3D box, 3D character, 2D box, 2D character) stand beside the ray.
+    const Entity box = box_3d(scene, {5, 3, 0}, BodyType::Kinematic);
+    scene.world().get<ColliderComponent>(box)->layer = 2;
+    const Entity ch = scene.create("Character");
+    scene.world().get<Transform>(ch)->position = {-5, 0, 0};
+    CharacterControllerComponent cc;
+    cc.layer = 2;
+    scene.world().add<CharacterControllerComponent>(ch, cc);
+    const Entity b2 = box_2d(scene, {5, 3, 0});
+    scene.world().get<Collider2DComponent>(b2)->layer = 2;
+    scene.world().get<RigidBody2DComponent>(b2)->type = BodyType::Kinematic;
+    const Entity c2 = scene.create("Character2D");
+    scene.world().get<Transform>(c2)->position = {-5, 3, 0};
+    CharacterController2DComponent cc2;
+    cc2.layer = 2;
+    scene.world().add<CharacterController2DComponent>(c2, cc2);
+    // On layer 0, with a collider mask without layer 1.
+    const Entity masked = box_3d(scene, {8, 3, 0}, BodyType::Kinematic);
+    scene.world().get<ColliderComponent>(masked)->mask = kAllLayers & ~(1u << 1);
+    // On layer 3, which the ground's own mask leaves out.
+    const Entity other = box_3d(scene, {-8, 3, 0}, BodyType::Kinematic);
+    scene.world().get<ColliderComponent>(other)->layer = 3;
+    scene.world().get<ColliderComponent>(ground)->mask = kAllLayers & ~(1u << 3);
+    run(*w, scene, 1);
+    REQUIRE(w->has_body(box));
+    REQUIRE(w->has_body(ch));
+    REQUIRE(w->has_body(b2));
+    REQUIRE(w->has_body(c2));
+
+    const math::Vec3 from{0, 10, 0}, down{0, -1, 0};
+    // No ignored entity, or an explicit mask: the raw layer test, as before.
+    CHECK(w->raycast(from, down, 100));
+    CHECK(w->raycast(from, down, 100, kAllLayers, box));
+    CHECK(w->raycast_2d({0, 10}, {0, -1}, 100, kAllLayers, b2));
+    // As a layer-2 body or character: layer 1 is not touched.
+    CHECK_FALSE(w->raycast(from, down, 100, kDefaultQueryMask, box));
+    CHECK_FALSE(w->raycast(from, down, 100, kDefaultQueryMask, ch));
+    CHECK_FALSE(w->raycast_2d({0, 10}, {0, -1}, 100, kDefaultQueryMask, b2));
+    CHECK_FALSE(w->raycast_2d({0, 10}, {0, -1}, 100, kDefaultQueryMask, c2));
+    // The ignored body's collider mask counts, and so does the hit's.
+    CHECK_FALSE(w->raycast(from, down, 100, kDefaultQueryMask, masked));
+    CHECK_FALSE(w->raycast(from, down, 100, kDefaultQueryMask, other));
+    // A layer-0 body with the default mask still sees the ground; the raw mask still narrows.
+    const Entity plain = box_3d(scene, {0, 30, 10}, BodyType::Kinematic);
+    run(*w, scene, 1);
+    const auto hit = w->raycast(from, down, 100, kDefaultQueryMask, plain);
+    REQUIRE(hit);
+    CHECK(hit->entity == ground);
+    CHECK_FALSE(w->raycast(from, down, 100, kQueryAsIgnored | (kAllLayers & ~(1u << 1)), plain));
+    // An ignored entity without a body leaves the flag without effect.
+    CHECK(w->raycast(from, down, 100, kDefaultQueryMask, scene.create("NoBody")));
+}
+
 TEST_CASE("3D triggers report enter and exit") {
     Scene scene;
     auto w = make_world();

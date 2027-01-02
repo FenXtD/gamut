@@ -295,7 +295,7 @@ Perception Controller::sense(const physics::PhysicsWorld& world) {
         const math::Vec3 a = b.pivot - b.axis * b.behind, t = tip(e);
         const math::Vec3 corners[4] = {a + side * b.radius, a - side * b.radius, t + side * b.radius, t - side * b.radius};
         for (const math::Vec3& c : corners) {
-            const auto hit = world.raycast(c + up_ * 0.3f, up_ * -1.0f, 0.3f + b.radius + 0.25f, physics::kAllLayers, root_);
+            const auto hit = world.raycast(c + up_ * 0.3f, up_ * -1.0f, 0.3f + b.radius + 0.25f, physics::kDefaultQueryMask, root_);
             if (!hit) continue;
             const float h = math::dot(hit->point, up_);
             ground_sum += h;
@@ -312,7 +312,7 @@ Perception Controller::sense(const physics::PhysicsWorld& world) {
     }
     if (ground_n > 0) {
         p.ground = ground_sum / static_cast<float>(ground_n);
-    } else if (const auto hit = world.raycast(p.com, up_ * -1.0f, 50.0f, physics::kAllLayers, root_)) {
+    } else if (const auto hit = world.raycast(p.com, up_ * -1.0f, 50.0f, physics::kDefaultQueryMask, root_)) {
         p.ground = math::dot(hit->point, up_);
     } else {
         p.ground = math::dot(p.com, up_) - morph_.com_height;

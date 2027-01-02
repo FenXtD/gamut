@@ -47,6 +47,14 @@ enum class BodyType : std::uint8_t { Static, Kinematic, Dynamic };
 
 inline constexpr std::uint32_t kAllLayers = 0xFFFFu;
 inline constexpr int kMaxLayers = 16;
+// ADR-2691: a flag for the `mask` of raycast() and raycast_2d(). With it set, a query that
+// ignores an entity filters as that entity's body would collide: the hit's layer must be in the
+// ignored body's collider mask and collision-matrix row, and the ignored body's layer in the
+// hit's (the rule bodies and character controllers use). Without an ignored entity that has a
+// body, the flag does nothing. It is the queries' default; an explicit mask (kAllLayers
+// included) keeps the raw layer test.
+inline constexpr std::uint32_t kQueryAsIgnored = 1u << 31;
+inline constexpr std::uint32_t kDefaultQueryMask = kAllLayers | kQueryAsIgnored;
 
 // ---- 3D components --------------------------------------------------------------------------
 
@@ -899,7 +907,7 @@ public:
 
     // ---- queries (3D) ----
     [[nodiscard]] std::optional<RaycastHit> raycast(math::Vec3 origin, math::Vec3 direction, float max_distance,
-                                                    std::uint32_t mask = kAllLayers, Entity ignore = {}) const;
+                                                    std::uint32_t mask = kDefaultQueryMask, Entity ignore = {}) const;
     // Every hit along the ray (not only the nearest), sorted by distance, at most `max_hits`.
     // Triggers are excluded as for raycast().
     [[nodiscard]] std::vector<RaycastHit> raycast_all(math::Vec3 origin, math::Vec3 direction, float max_distance,
@@ -909,7 +917,7 @@ public:
                                                   std::uint32_t mask = kAllLayers) const;
     // ---- queries (2D) ----
     [[nodiscard]] std::optional<RaycastHit> raycast_2d(math::Vec2 origin, math::Vec2 direction, float max_distance,
-                                                       std::uint32_t mask = kAllLayers, Entity ignore = {}) const;
+                                                       std::uint32_t mask = kDefaultQueryMask, Entity ignore = {}) const;
     // Every 2D collider the ray enters (not only the nearest), sorted by distance, at most
     // `max_hits`; sensors are excluded as for raycast_2d() (ADR-1352).
     [[nodiscard]] std::vector<RaycastHit> raycast_all_2d(math::Vec2 origin, math::Vec2 direction, float max_distance,

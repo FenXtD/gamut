@@ -163,10 +163,22 @@ private:
 class QueryLayerFilter final : public JPH::ObjectLayerFilter {
 public:
     explicit QueryLayerFilter(std::uint32_t mask) : mask_(mask) {}
-    bool ShouldCollide(JPH::ObjectLayer l) const override { return (mask_ & (1u << layer_index(l))) != 0; }
+    // ADR-2691: also filter as a body on object layer `as` would collide under `matrix`.
+    QueryLayerFilter(std::uint32_t mask, JPH::ObjectLayer as, const std::uint32_t* matrix)
+        : mask_(mask), as_(as), matrix_(matrix) {}
+    bool ShouldCollide(JPH::ObjectLayer l) const override {
+        const std::uint32_t li = layer_index(l);
+        if ((mask_ & (1u << li)) == 0) return false;
+        if (!matrix_) return true;
+        const std::uint32_t la = layer_index(as_);
+        return (layer_mask(as_) & (1u << li)) && (layer_mask(l) & (1u << la)) && (matrix_[la] & (1u << li)) &&
+               (matrix_[li] & (1u << la));
+    }
 
 private:
     std::uint32_t mask_;
+    JPH::ObjectLayer as_{0};
+    const std::uint32_t* matrix_{nullptr};
 };
 class QueryBodyFilter final : public JPH::BodyFilter {
 public:
@@ -554,8 +566,10 @@ public:
         d = d * (1.0f / len);
         const JPH::RRayCast ray{to_jolt_r(o), to_jolt(d * max)};
         JPH::RayCastResult hit;
-        const QueryLayerFilter lf(mask);
-        const QueryBodyFilter bf(body_of(ignore), ragdoll_ids(ignore));
+        const JPH::BodyID ignored = body_of(ignore);
+        const auto as = (mask & kQueryAsIgnored) ? object_layer_of(ignored) : std::nullopt;
+        const QueryLayerFilter lf = as ? QueryLayerFilter(mask, *as, settings_.layer_matrix) : QueryLayerFilter(mask);
+        const QueryBodyFilter bf(ignored, ragdoll_ids(ignore));
         if (!system_->GetNarrowPhaseQuery().CastRay(ray, hit, {}, lf, bf)) return std::nullopt;
         RaycastHit out;
         const JPH::RVec3 p = ray.GetPointOnRay(hit.mFraction);
@@ -1245,6 +1259,14 @@ private:
         float force{0};
         std::uint64_t seen{0};
     };
+
+    // The object layer (layer index and collider mask) of a body, for queries made as it (ADR-2691).
+    std::optional<JPH::ObjectLayer> object_layer_of(JPH::BodyID id) const {
+        if (id.IsInvalid()) return std::nullopt;
+        JPH::BodyLockRead lock(system_->GetBodyLockInterface(), id);
+        if (!lock.Succeeded()) return std::nullopt;
+        return lock.GetBody().GetObjectLayer();
+    }
 
     JPH::BodyID body_of(Entity e) const {
         if (const auto c = chars_.find(e.bits()); c != chars_.end()) return c->second.ch->GetInnerBodyID();
