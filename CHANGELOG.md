@@ -9,7 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
-- The engine audit is reviewed for 2 January 2027: AI and navigation (3.5), collaboration (2.5) and build and deploy (2.5) move up, six more rows gain evidence, and the comparison chart is regenerated with its review date and mean scores (ADR-2700).
+- The engine audit is reviewed for 2 January 2027: AI and navigation (3.5), collaboration (2.5) and build and deploy (2.5) move up, six more rows gain evidence, and the comparison chart is redrawn as a dot plot with the gap to the best engine, its review date and mean scores (ADR-2700).
 - Several agent sizes per scene: a `NavMeshSurface` with an `agent_type` builds that type's own navmesh, and `NavAgent`s with the same `agent_type` walk it with their own crowd, so large agents go round doorways small ones fit through; AI queries and `nav.find_path/nearest/raycast/random_point` (optional `agent_type` argument) and `nav.agent_types()` use the type's mesh (ADR-2699).
 - Procedural graphs: Self Prune and Difference have an `across_ground` option that measures distance over the map (XZ) and ignores height, for clearings and spacing on hills (ADR-2698).
 - Procedural graphs now build in `gamut simulate`, `gamut test` and `gamut serve`, so a game's Luau tests can check what its ProceduralGraph components place; the CLI's headless game also runs procedural cities (ADR-2697).

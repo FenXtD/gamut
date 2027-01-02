@@ -46,29 +46,60 @@ def table(rows):
 
 
 def chart(rows, reviewed=""):
+    """A dot plot: one row per area (largest gap at the top), a marker per competitor, Gamut as a
+    labelled dot and a line from Gamut to the best competitor showing the gap."""
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
+    from matplotlib.lines import Line2D
     rs = ranked(rows)[::-1]
-    fig, ax = plt.subplots(figsize=(10, 0.32 * len(rs) + 1.4), dpi=120)
-    y = range(len(rs))
-    h = 0.2
-    colours = {"gamut": "#e4572e", "godot": "#478cbf", "unity": "#7a7a7a", "unreal": "#222222"}
-    for k, (name, off) in enumerate([("unreal", 1.5), ("unity", 0.5), ("godot", -0.5), ("gamut", -1.5)]):
-        ax.barh([v + off * h for v in y], [r[name] for r in rs], height=h, color=colours[name], label=name.capitalize())
-    ax.set_yticks(list(y))
-    ax.set_yticklabels([r["area"] for r in rs], fontsize=8)
-    ax.set_xlim(0, 5)
-    ax.set_xlabel("Score (0 none .. 5 industry-leading)")
+    n = len(rs)
+    fig, ax = plt.subplots(figsize=(10, 0.3 * n + 2.0), dpi=130)
+    style = {"unreal": ("D", "#1f1f1f", 46), "unity": ("s", "#8a8a8a", 40), "godot": ("o", "#478cbf", 42)}
+    gamut_colour = "#e4572e"
+    for i, r in enumerate(rs):
+        if i % 2 == 0:
+            ax.axhspan(i - 0.5, i + 0.5, color="#f3f3f3", zorder=0, lw=0)
+        best = max(r["godot"], r["unity"], r["unreal"])
+        lo, hi = sorted((r["gamut"], best))
+        ax.plot([lo, hi], [i, i], color=gamut_colour if r["gamut"] < best else "#4caf50", alpha=0.35, lw=3,
+                solid_capstyle="round", zorder=1)
+        # competitors sharing a score sit side by side so every marker stays visible
+        for name in ("godot", "unity", "unreal"):
+            marker, colour, size = style[name]
+            same = [m for m in ("godot", "unity", "unreal") if r[m] == r[name]]
+            dx = (same.index(name) - (len(same) - 1) / 2) * 0.09
+            ax.scatter(r[name] + dx, i, marker=marker, s=size, color=colour, zorder=2, edgecolors="white", linewidths=0.6)
+        ax.scatter(r["gamut"], i, s=90, color=gamut_colour, zorder=3, edgecolors="white", linewidths=0.8)
+        ax.annotate(f"{r['gamut']:g}", (r["gamut"], i), xytext=(0, 7), textcoords="offset points", ha="center",
+                    fontsize=6.5, color=gamut_colour, fontweight="bold", zorder=4)
+    ax.set_yticks(range(n))
+    ax.set_yticklabels([r["area"] for r in rs], fontsize=8.5)
+    ax.set_ylim(-0.7, n - 0.3)
+    ax.set_xlim(-0.15, 5.25)
+    ax.set_xticks(range(6))
+    ax.set_xticklabels(["0\nnone", "1\nminimal", "2\nbasic", "3\nindie", "4\nAA", "5\nAAA"], fontsize=8)
+    ax.grid(axis="x", color="#dddddd", lw=0.8, zorder=0)
+    for side in ("top", "right", "left"):
+        ax.spines[side].set_visible(False)
+    ax.tick_params(axis="y", length=0)
     mean = lambda k: sum(r[k] for r in rows) / len(rows)
     sub = f"Reviewed {reviewed}. " if reviewed else ""
-    sub += f"Mean over {len(rows)} areas: Gamut {mean('gamut'):.2f}, Godot {mean('godot'):.2f}, Unity {mean('unity'):.2f}, Unreal {mean('unreal'):.2f}"
-    ax.set_title("Gamut against Godot, Unity and Unreal, largest gap at the top\n" + sub, fontsize=10)
-    ax.grid(axis="x", alpha=0.3)
-    ax.legend(loc="lower right", fontsize=8)
+    sub += (f"Mean over {len(rows)} areas: Gamut {mean('gamut'):.2f}, Godot {mean('godot'):.2f}, "
+            f"Unity {mean('unity'):.2f}, Unreal {mean('unreal'):.2f}.\nLargest gap to the best engine at the top; "
+            "engines with the same score sit side by side.")
+    fig.suptitle("Gamut against Godot, Unity and Unreal", fontsize=13, fontweight="bold", x=0.02, ha="left", y=0.995)
+    ax.set_title(sub, fontsize=8.5, loc="left", color="#444444", pad=24)
+    handles = [Line2D([], [], marker="o", ls="", color=gamut_colour, markersize=8, label="Gamut")]
+    handles += [Line2D([], [], marker=style[k][0], ls="", color=style[k][1], markersize=6, label=k.capitalize())
+                for k in ("godot", "unity", "unreal")]
+    handles.append(Line2D([], [], color=gamut_colour, alpha=0.35, lw=3, label="Gap to the best"))
+    ax.legend(handles=handles, loc="lower left", bbox_to_anchor=(0, 1.0), ncol=5, frameon=False, fontsize=8,
+              handletextpad=0.3, columnspacing=1.2, borderaxespad=0.2)
     fig.tight_layout()
     CHART.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(CHART)
+    plt.close(fig)
 
 
 def render(root=ROOT):
