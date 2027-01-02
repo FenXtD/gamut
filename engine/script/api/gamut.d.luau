@@ -70,7 +70,7 @@ declare extern type Entity with
     function emit_particles(self, count: number): boolean
     function emotion(self): {[string]: any}?
     function face_performance(self): {[string]: any}?
-    function fill_tiles(self, x0: number, y0: number, x1: number, y1: number, tile: number?): number
+    function fill_tiles(self, x0: number, y0: number, x1: number, y1: number, tile: number?, flip_x: boolean?, flip_y: boolean?, rotation: number?): number
     function find_child(self, name: string): Entity?
     function find_descendant(self, name: string): Entity?
     function gaze(self): {[string]: any}?
@@ -174,7 +174,7 @@ declare extern type Entity with
     function set_text_key(self, key: string?): ()
     function set_text_params(self, params: {[string]: any}?): ()
     function set_text_range(self, start: number, finish: number): ()
-    function set_tile(self, x: number, y: number, tile: number?, flip_x: boolean?, flip_y: boolean?): ()
+    function set_tile(self, x: number, y: number, tile: number?, flip_x: boolean?, flip_y: boolean?, rotation: number?): ()
     function set_ui_value(self, value: number | boolean | string): ()
     function set_uv_offset(self, offset: vector): ()
     function set_uv_scroll(self, speed: vector): ()
@@ -197,7 +197,7 @@ declare extern type Entity with
     function tags(self): {string}
     function talk(self, section: string?): boolean
     function text(self): string?
-    function tile(self, x: number, y: number): (number?, boolean?, boolean?)
+    function tile(self, x: number, y: number): (number?, boolean?, boolean?, number?)
     function tile_bounds(self): (number?, number?, number?, number?)
     function tile_to_world(self, x: number, y: number): vector
     function timer_left(self, name: string): number?

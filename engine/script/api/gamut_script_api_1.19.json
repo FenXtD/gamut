@@ -630,7 +630,8 @@
         "Entity:emit_particles": "(count: number) -> boolean",
         "Entity:emotion": "() -> {[string]: any}?",
         "Entity:face_performance": "() -> {[string]: any}?",
-        "Entity:fill_tiles": "(x0: number, y0: number, x1: number, y1: number, tile: number?) -> number",
+        "Entity:fill_tiles":
+            "(x0: number, y0: number, x1: number, y1: number, tile: number?, flip_x: boolean?, flip_y: boolean?, rotation: number?) -> number",
         "Entity:find_child": "(name: string) -> Entity?",
         "Entity:find_descendant": "(name: string) -> Entity?",
         "Entity:gaze": "() -> {[string]: any}?",
@@ -734,7 +735,8 @@
         "Entity:set_text_key": "(key: string?) -> ()",
         "Entity:set_text_params": "(params: {[string]: any}?) -> ()",
         "Entity:set_text_range": "(start: number, finish: number) -> ()",
-        "Entity:set_tile": "(x: number, y: number, tile: number?, flip_x: boolean?, flip_y: boolean?) -> ()",
+        "Entity:set_tile":
+            "(x: number, y: number, tile: number?, flip_x: boolean?, flip_y: boolean?, rotation: number?) -> ()",
         "Entity:set_ui_value": "(value: number | boolean | string) -> ()",
         "Entity:set_uv_offset": "(offset: vector) -> ()",
         "Entity:set_uv_scroll": "(speed: vector) -> ()",
@@ -757,7 +759,7 @@
         "Entity:tags": "() -> {string}",
         "Entity:talk": "(section: string?) -> boolean",
         "Entity:text": "() -> string?",
-        "Entity:tile": "(x: number, y: number) -> (number?, boolean?, boolean?)",
+        "Entity:tile": "(x: number, y: number) -> (number?, boolean?, boolean?, number?)",
         "Entity:tile_bounds": "() -> (number?, number?, number?, number?)",
         "Entity:tile_to_world": "(x: number, y: number) -> vector",
         "Entity:timer_left": "(name: string) -> number?",

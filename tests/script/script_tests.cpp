@@ -2631,6 +2631,59 @@ return M
     CHECK(m->tile(0, 5) == 0);
 }
 
+TEST_CASE("script: set_tile and fill_tiles take a quarter-turn rotation and tile() returns it (ADR-2685)") {
+    TempDir d("gamut_script_tileturn");
+    script::register_components();
+    gameplay::register_components();
+    tilemap::register_components();
+    d.write("scripts/turn.luau", R"lua(
+local M = {}
+function M:start()
+    local e = self.entity
+    e:set_tile(0, 0, 2, false, true, 1)
+    local t, fx, fy, rot = e:tile(0, 0)
+    assert(t == 2 and fx == false and fy == true and rot == 1, "turned tile read back")
+    e:set_tile(1, 0, 2, true, false, -1) -- a clockwise quarter turn
+    assert(select(4, e:tile(1, 0)) == 3, "negative turns wrap")
+    e:set_tile(2, 0, 2, false, false, 6)
+    assert(select(4, e:tile(2, 0)) == 2, "turns are taken modulo 4")
+    e:set_tile(3, 0, 2)
+    assert(select(4, e:tile(3, 0)) == 0, "unturned by default")
+    assert(e:fill_tiles(0, 1, 2, 1, 1, true, true, 2) == 3, "fill count")
+    local ft, ffx, ffy, frot = e:tile(1, 1)
+    assert(ft == 1 and ffx and ffy and frot == 2, "filled cells keep the orientation")
+    assert(not pcall(e.set_tile, e, 0, 0, 1, false, false, 0.5), "half turns are rejected")
+    assert(not pcall(e.set_tile, e, 0, 0, 1, false, false, 0/0), "NaN turns are rejected")
+    assert(not pcall(e.fill_tiles, e, 0, 0, 1, 1, 1, false, false, math.huge), "infinite turns are rejected")
+end
+return M
+)lua");
+    Scene s;
+    const Entity e = scripted(s, "Turned", "scripts/turn.luau");
+    const Uuid tsid = Uuid::generate();
+    auto ts = std::make_shared<tilemap::Tileset>();
+    ts->columns = 4;
+    ts->rows = 1;
+    tilemap::TilemapComponent map;
+    map.tileset = tsid;
+    s.world().add<tilemap::TilemapComponent>(e, map);
+    tilemap::TilemapSystem tiles;
+    tiles.add_tileset(tsid, ts);
+    auto host = make_host(d);
+    gameplay::Simulation sim(1.0f / 50.0f);
+    tilemap::add_tilemap_systems(sim, tiles);
+    script::add_script_systems(sim, *host);
+    for (int i = 0; i < 2; ++i) sim.tick(s, 0.02f);
+    for (const auto& err : host->recent_errors()) MESSAGE(err);
+    CHECK(host->stats().errors == 0);
+    const auto* m = s.world().get<tilemap::TilemapComponent>(e);
+    REQUIRE(m->cell(0, 0));
+    CHECK(m->cell(0, 0)->rotation == 1);
+    CHECK(m->cell(0, 0)->flip_y);
+    REQUIRE(m->cell(1, 1));
+    CHECK(m->cell(1, 1)->rotation == 2);
+}
+
 TEST_CASE("script: terrain height, sample and raycast queries") {
     TempDir d("gamut_script_terrain");
     script::register_components();

@@ -463,17 +463,27 @@ std::int32_t opt_tile(lua_State* L, int idx) {
     return static_cast<std::int32_t>(v);
 }
 
-// entity:set_tile(x, y, tile | nil, flip_x?, flip_y?): paints (or erases with nil) one cell.
+// Quarter turns counter-clockwise (ADR-2685), any whole number, taken modulo 4.
+std::uint8_t opt_rotation(lua_State* L, int idx) {
+    if (lua_isnoneornil(L, idx)) return 0;
+    const double v = luaL_checknumber(L, idx);
+    if (!(std::isfinite(v) && v == std::floor(v) && std::abs(v) <= 1e9))
+        luaL_error(L, "rotation must be a whole number of quarter turns, got %f", v);
+    return static_cast<std::uint8_t>(((static_cast<std::int64_t>(v) % 4) + 4) % 4);
+}
+
+// entity:set_tile(x, y, tile | nil, flip_x?, flip_y?, rotation?): paints (or erases with nil)
+// one cell; rotation is quarter turns counter-clockwise, applied after the flips (ADR-2685).
 int entity_set_tile(lua_State* L) {
     auto& s = scene_of(L);
     const Entity e = check_live(L, 1, s);
     auto& m = tilemap_of(L, s, e);
     const std::int32_t x = check_cell(L, 2), y = check_cell(L, 3);
-    tilemap::set_tile(m, x, y, opt_tile(L, 4), lua_toboolean(L, 5) != 0, lua_toboolean(L, 6) != 0);
+    tilemap::set_tile(m, x, y, opt_tile(L, 4), lua_toboolean(L, 5) != 0, lua_toboolean(L, 6) != 0, opt_rotation(L, 7));
     return 0;
 }
 
-// entity:tile(x, y) -> tile index or nil, flip_x, flip_y
+// entity:tile(x, y) -> tile index or nil, flip_x, flip_y, rotation
 int entity_tile(lua_State* L) {
     auto& s = scene_of(L);
     const Entity e = check_live(L, 1, s);
@@ -486,10 +496,12 @@ int entity_tile(lua_State* L) {
     lua_pushinteger(L, c->tile);
     lua_pushboolean(L, c->flip_x);
     lua_pushboolean(L, c->flip_y);
-    return 3;
+    lua_pushinteger(L, c->rotation & 3);
+    return 4;
 }
 
-// entity:fill_tiles(x0, y0, x1, y1, tile | nil) -> cells changed (inclusive rectangle).
+// entity:fill_tiles(x0, y0, x1, y1, tile | nil, flip_x?, flip_y?, rotation?) -> cells changed
+// (inclusive rectangle).
 int entity_fill_tiles(lua_State* L) {
     auto& s = scene_of(L);
     const Entity e = check_live(L, 1, s);
@@ -498,7 +510,8 @@ int entity_fill_tiles(lua_State* L) {
     const std::uint64_t area = static_cast<std::uint64_t>(std::abs(static_cast<std::int64_t>(x1) - x0) + 1) *
                                static_cast<std::uint64_t>(std::abs(static_cast<std::int64_t>(y1) - y0) + 1);
     if (area > tilemap::kMaxFillCells) luaL_error(L, "fill_tiles: rectangle has more than %d cells", static_cast<int>(tilemap::kMaxFillCells));
-    lua_pushnumber(L, static_cast<double>(tilemap::fill_tiles(m, x0, y0, x1, y1, opt_tile(L, 6))));
+    lua_pushnumber(L, static_cast<double>(tilemap::fill_tiles(m, x0, y0, x1, y1, opt_tile(L, 6), lua_toboolean(L, 7) != 0,
+                                                                          lua_toboolean(L, 8) != 0, opt_rotation(L, 9))));
     return 1;
 }
 

@@ -10,6 +10,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 ## [Unreleased]
 
 - Navmesh tiles stream with `.vworld` cells: the player and headless server fix the tile grid over the union of the world's cell bounds (`NavigationSystem::set_streaming_extent`, `world::world_extent`), so a cell loading or unloading re-cooks only the tiles it touches instead of rebuilding the whole navmesh, and cooked tiles are kept by content hash in an LRU cache (`NavigationSettings::tile_cache_bytes`, 64 MB) so a cell that streams back in is installed without any Recast work; a navmesh used only by script or AI queries (no agents) now keeps checking for geometry changes once built, where before it never saw streamed cells (ADR-2706).
+- Scripting: `entity:set_tile` and `entity:fill_tiles` take a quarter-turn `rotation` (and `fill_tiles` the flips), and `entity:tile` returns the cell's rotation as a fourth value (ADR-2685).
 - Tilemaps: tile sets animate tiles (per-tile `animation` frames with durations, looping on the game clock and keeping each cell's flips and turn; collision stays with the painted tile), and Tiled tile animations import (ADR-2704).
 - Procedural graphs: Set Attribute can read a terrain paint layer's weight under each point (source `layer`), so graphs can place rocks where rock is painted (ADR-2705).
 - Procedural graphs: Copy Points turns copies of leaning pattern points correctly on tilted, turned targets instead of approximating (ADR-2703).

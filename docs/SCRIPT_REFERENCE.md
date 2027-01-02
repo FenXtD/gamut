@@ -202,9 +202,9 @@ Entities are userdata values. `entity.valid` is false once the entity is destroy
 - `entity:sprite_clips() -> {string}`
 - `entity:set_sprite(texture_path?)`: the Sprite's texture.
 - `entity:sprite() -> string?`
-- `entity:set_tile(x, y, tile?, flip_x = false, flip_y = false)`: paints one cell, or erases it with nil.
-- `entity:tile(x, y) -> tile?, flip_x, flip_y`
-- `entity:fill_tiles(x0, y0, x1, y1, tile?) -> number`: cells changed in the inclusive rectangle.
+- `entity:set_tile(x, y, tile?, flip_x = false, flip_y = false, rotation = 0)`: paints one cell, or erases it with nil. `rotation` is whole quarter turns counter-clockwise, applied after the flips and taken modulo 4 (-1 is a clockwise turn; ADR-2685).
+- `entity:tile(x, y) -> tile?, flip_x, flip_y, rotation` (the painted tile, not an animation's current frame)
+- `entity:fill_tiles(x0, y0, x1, y1, tile?, flip_x = false, flip_y = false, rotation = 0) -> number`: cells changed in the inclusive rectangle, all painted with the same orientation.
 - `entity:clear_tiles()`
 - `entity:paint_terrain(x, y, name?)`: autotiled painting with the tile set's terrain rules.
 - `entity:world_to_tile(point) -> x, y` (errors when the cell is outside the tile coordinate range, as `set_tile` does)
