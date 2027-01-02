@@ -22,6 +22,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 - Procedural graphs gain Copy Points, which stamps a source pattern onto every point, turned and scaled with it (ADR-2692).
 - Physics: raycasts that ignore an entity and pass no mask now see only what that entity's body collides with under the collision matrix and collider masks, in C++ (`kDefaultQueryMask`) and Luau; pass `physics.mask()` (or `kAllLayers`) for the old result. AI query rays and embodiment ground probes use it (ADR-2691).
 - Objects spawned by procedural graphs carry their point's index, seed, density and attributes in a ProceduralPoint component, and Luau `procgen.point(entity)` reads them (ADR-2690).
+- Studio: Assets > Import Tiled Map... lists the project's Tiled `.tmj` maps and imports one into tile sets and a prefab, updating the prefab's instances in the open scene (ADR-2694).
 - CLI: `gamut tilemap import <map.tmj> --project P` turns a Tiled map into `.vtileset` files next to its images and a `.vprefab` with one Tilemap per layer; re-importing keeps UUIDs and Studio-painted terrains (ADR-2694).
 - Studio draws a selected Procedural Volume's box or ellipsoid and frames it by its size (ADR-2688).
 - Procedural graph rebuilds can be spread over updates within a time budget, and projecting graphs wait for a sculpted terrain to settle; Studio uses 8 ms and 8 frames so sculpting under large graphs stays interactive (ADR-2687).

@@ -1128,6 +1128,9 @@ void Editor::draw_menu_bar() {
         kit::tooltip("Free models, materials, skies and sounds with their licences, added to this project in one click");
         ImGui::Separator();
         if (ImGui::MenuItem("Reimport All")) (void)reimport_assets();
+        if (ImGui::MenuItem("Import Tiled Map...", nullptr, false, editing && db_ != nullptr && !db_->packaged()))
+            tiled_popup_ = true;
+        kit::tooltip("A Tiled .tmj in this project becomes tile sets and a prefab with one Tilemap per layer");
         if (ImGui::MenuItem("Import Queue...", nullptr, show_import_queue_)) show_panel(Panel::ImportQueue);
         kit::tooltip("Background imports: progress, errors per file, cancel and retry");
         if (ImGui::MenuItem("Asset Audit...", nullptr, show_asset_audit_, db_ != nullptr)) show_panel(Panel::AssetAudit);
@@ -3886,6 +3889,32 @@ void Editor::draw_assets() {
         }
         ImGui::EndDisabled();
         ImGui::SameLine();
+        if (ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
+    if (tiled_popup_) {
+        ImGui::OpenPopup("Import Tiled Map");
+        tiled_popup_ = false;
+    }
+    if (ImGui::BeginPopupModal("Import Tiled Map", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        // Listed once per open, not per frame: the listing walks the assets folder.
+        if (ImGui::IsWindowAppearing()) tiled_map_list_ = tiled_maps();
+        ImGui::DragFloat("Pixels per unit", &tiled_ppu_, 1.0f, 0.0f, 4096.0f);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("0 makes each tile one unit; otherwise a tile is its pixel size / this");
+        if (tiled_map_list_.empty())
+            ImGui::TextDisabled("No .tmj files in assets/. Export the map from Tiled as JSON into the project.");
+        for (const std::string& m : tiled_map_list_) {
+            ImGui::PushID(m.c_str());
+            if (ImGui::Button("Import")) {
+                assets::TiledProjectOptions o;
+                o.pixels_per_unit = tiled_ppu_;
+                if (auto made = import_tiled_map(m, o); !made) notify(m + ": " + made.error().message, true);
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::SameLine();
+            ImGui::TextUnformatted(m.c_str());
+            ImGui::PopID();
+        }
         if (ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }

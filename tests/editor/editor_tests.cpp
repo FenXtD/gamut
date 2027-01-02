@@ -1749,6 +1749,67 @@ TEST_CASE("editor: each material keeps its Material Editor history when another 
     h.frames(1);
 }
 
+TEST_CASE("editor: Assets > Import Tiled Map writes tile sets and a prefab, and re-importing updates its instances (ADR-2694)") {
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    Harness h;
+    REQUIRE(h.init());
+    REQUIRE(h.ed->create_project(h.dir / "Tiled", "Tiled", "2d").ok());
+    h.frames(2);
+    auto& ed = *h.ed;
+    const auto levels = h.dir / "Tiled" / "assets" / "levels";
+    sfs::create_directories(levels);
+    const sfs::path data = sfs::path(GAMUT_SOURCE_DIR) / "tests" / "data" / "tiled";
+    for (const char* f : {"cave.tmj", "dungeon.tsj", "dungeon.png"}) sfs::copy_file(data / f, levels / f);
+    (void)ed.check_asset_changes();
+    REQUIRE(ed.assets()->find_path("levels/dungeon.png"));
+    // .tmj files are not assets, so the dialog lists them itself.
+    CHECK(ed.tiled_maps() == std::vector<std::string>{"levels/cave.tmj"});
+
+    auto made = ed.import_tiled_map("levels/cave.tmj");
+    REQUIRE(made.ok());
+    CHECK(made->prefab_path == "levels/cave.vprefab");
+    CHECK(made->layers == 1);
+    CHECK(made->cells == 5);
+    CHECK(ed.focused_asset() == made->prefab);
+    REQUIRE(ed.assets()->find(made->prefab));
+    CHECK(ed.assets()->find(made->prefab)->kind == assets::AssetKind::Prefab);
+    REQUIRE(ed.assets()->find_path("levels/dungeon.vtileset"));
+
+    Scene& s = ed.edit_scene();
+    const Uuid placed = s.uuid(ed.instantiate_prefab(made->prefab));
+    REQUIRE_FALSE(placed.is_nil());
+    // Under the placed root: the 2D template has a "Ground" of its own.
+    const auto ground_cells = [&] {
+        for (const Entity c : s.children(s.find(placed)))
+            if (const auto* tm = s.world().get<tilemap::TilemapComponent>(c); tm && s.world().get<Name>(c)->value == "Ground")
+                return tm->cells.size();
+        return std::size_t{0};
+    };
+    CHECK(ground_cells() == 5);
+    h.frames(1);
+
+    // Erasing the flipped tile in Tiled and importing again keeps the prefab's UUID and updates
+    // the placed instance straight away.
+    auto text = fs::read_text(levels / "cave.tmj");
+    REQUIRE(text.ok());
+    std::string edited = *text;
+    const auto at = edited.find("2147483651");
+    REQUIRE(at != std::string::npos);
+    edited.replace(at, 10, "0");
+    REQUIRE(fs::write_atomic(levels / "cave.tmj",
+                             std::span(reinterpret_cast<const std::uint8_t*>(edited.data()), edited.size()))
+                .ok());
+    auto again = ed.import_tiled_map("levels/cave.tmj");
+    REQUIRE(again.ok());
+    CHECK(again->prefab == made->prefab);
+    CHECK(again->cells == 4);
+    CHECK(ground_cells() == 4);
+    h.frames(1);
+
+    CHECK_FALSE(ed.import_tiled_map("levels/missing.tmj").ok());
+    CHECK_FALSE(ed.import_tiled_map("../outside.tmj").ok());
+}
+
 TEST_CASE("editor: tile sets are created from textures and painted in the viewport with undo per stroke") {
     GAMUT_REQUIRE_GPU_OR_SKIP();
     Harness h;

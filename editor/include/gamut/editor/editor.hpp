@@ -38,6 +38,7 @@
 #include "gamut/assets/correctives.hpp"
 #include "gamut/assets/database.hpp"
 #include "gamut/assets/import_queue.hpp"
+#include "gamut/assets/tiled_import.hpp"
 #include "gamut/assets/size_audit.hpp"
 #include "gamut/assets/cooked.hpp"
 #include "gamut/gameplay/curve.hpp"
@@ -1294,6 +1295,14 @@ public:
     Result<Uuid> create_tileset(const Uuid& texture, std::uint32_t columns, std::uint32_t rows,
                                 tilemap::TileCollision collision = tilemap::TileCollision::Solid,
                                 std::string_view relative_path = {});
+    // Tiled maps (ADR-2694): every .tmj under the assets folder, relative to it and sorted. They are
+    // not assets themselves, so the asset browser does not list them; Assets > Import Tiled Map does.
+    [[nodiscard]] std::vector<std::string> tiled_maps() const;
+    // Runs assets::import_tiled_project_map on `map_relative`, then updates the open scene's
+    // instances of the prefab (when editing) and the tile set cache, and selects the prefab in the
+    // asset browser. Importer warnings are shown as notifications.
+    Result<assets::TiledProjectImport> import_tiled_map(std::string_view map_relative,
+                                                        const assets::TiledProjectOptions& options = {});
     // Gives `e` a Tilemap using `tileset` (or sets its tile set) and selects the tile tool. Undoable.
     bool assign_tileset(scene::Entity e, const Uuid& tileset);
     enum class TileMode : std::uint8_t { Paint, Erase, Rectangle, Terrain, Pick };
@@ -5069,6 +5078,9 @@ private:
     std::optional<std::array<std::int32_t, 2>> tile_hover_;
     Uuid tileset_texture_; // "Create Tileset" popup target
     int tileset_columns_{8}, tileset_rows_{8}, tileset_collision_{1};
+    bool tiled_popup_{false};      // Assets > Import Tiled Map... (ADR-2694)
+    float tiled_ppu_{0};
+    std::vector<std::string> tiled_map_list_;
     bool show_material_editor_{false};
     bool material_dirty_{false};
     Uuid material_editing_;

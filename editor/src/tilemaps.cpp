@@ -10,6 +10,7 @@
 #include <imgui.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
@@ -57,6 +58,47 @@ Result<Uuid> Editor::create_tileset(const Uuid& texture, std::uint32_t columns, 
     if (tilemaps_) tilemaps_->clear_cache();
     notify("Created tile set " + *clean);
     return id;
+}
+
+std::vector<std::string> Editor::tiled_maps() const {
+    std::vector<std::string> out;
+    if (!db_ || db_->packaged()) return out;
+    const sfs::path root = db_->assets_dir();
+    std::error_code ec;
+    for (sfs::recursive_directory_iterator it(root, sfs::directory_options::skip_permission_denied, ec), end;
+         !ec && it != end; it.increment(ec)) {
+        if (!it->is_regular_file(ec)) continue;
+        std::string ext = it->path().extension().string();
+        std::ranges::transform(ext, ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (ext != ".tmj") continue;
+        out.push_back(it->path().lexically_relative(root).generic_string());
+        if (out.size() >= 4096) break; // a listing, not an index: a huge tree stops here
+    }
+    std::ranges::sort(out);
+    return out;
+}
+
+Result<assets::TiledProjectImport> Editor::import_tiled_map(std::string_view map_relative,
+                                                            const assets::TiledProjectOptions& options) {
+    if (!db_) return make_error(ErrorCode::InvalidArgument, "no project open");
+    if (db_->packaged()) return make_error(ErrorCode::InvalidArgument, "a packaged project cannot import");
+    auto made = assets::import_tiled_project_map(*db_, map_relative, options);
+    if (!made) return made;
+    if (tilemaps_) tilemaps_->clear_cache(); // re-imported tile sets keep their UUIDs
+    if (play_scripts_) play_scripts_->forget_prefabs();
+    prefab_levels_cache_.time = -1.0;
+    std::size_t updated = 0;
+    if (play_state_ == PlayState::Editing) {
+        if (auto n = update_prefab_instances(made->prefab); n) updated = *n;
+        else notify("Prefab " + made->prefab_path + ": " + n.error().message, true);
+    }
+    for (const std::string& w : made->warnings) notify(std::string(map_relative) + ": " + w, true);
+    asset_focus_ = made->prefab;
+    notify(std::format("Imported {}: {} layer{} into {}{}", map_relative, made->layers, made->layers == 1 ? "" : "s",
+                       made->prefab_path,
+                       updated ? std::format(" ({} instance{} updated)", updated, updated == 1 ? "" : "s")
+                               : std::string(" (double-click it to place)")));
+    return made;
 }
 
 bool Editor::assign_tileset(Entity e, const Uuid& tileset) {
