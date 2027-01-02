@@ -98,6 +98,24 @@ def main(argv):
             ref = ref.rstrip("/")
             if not any(ref == c or ref.startswith(c.rstrip("/") + "/") for c in covered):
                 errors.append(f"{name}: CMakeLists.txt uses {ref}, which is not in its 'paths' (or a dependency's)")
+        # The same for relative includes in the module's tests (`#include "../timing_budget.hpp"`):
+        # a shared test header outside the downloaded folders breaks the module's sparse build.
+        for t in modules[name].get("tests", []):
+            tdir = ROOT / t
+            files = [tdir] if tdir.is_file() else sorted(tdir.rglob("*")) if tdir.is_dir() else []
+            for f in files:
+                if f.suffix not in (".cpp", ".hpp", ".h", ".inl") or not f.is_file():
+                    continue
+                for inc in re.findall(r'^\s*#\s*include\s+"([^"]+)"', f.read_text(errors="replace"), re.M):
+                    target = (f.parent / inc).resolve()
+                    if not target.exists():
+                        continue  # a header found through the include path, not next to the test
+                    try:
+                        rel = target.relative_to(ROOT).as_posix()
+                    except ValueError:
+                        continue
+                    if not any(rel == c.rstrip("/") or rel.startswith(c.rstrip("/") + "/") for c in covered):
+                        errors.append(f"{name}: {f.relative_to(ROOT).as_posix()} includes {rel}, which is not in its 'tests' or 'always'")
     if mode == "update":
         MANIFEST.write_text(json.dumps(data, indent=2) + "\n")
         print(f"updated {MANIFEST.relative_to(ROOT)}")

@@ -9,7 +9,8 @@
     "tests/CMakeLists.txt",
     "tests/doctest_main.cpp",
     "tests/skipped_test.cpp",
-    "tools/components"
+    "tools/components",
+    "tests/timing_budget.hpp"
   ],
   "fetch_order": [
     "monocypher",
@@ -326,7 +327,8 @@
       "graphics": false,
       "fetch": [],
       "paths": [
-        "engine/tilemap"
+        "engine/tilemap",
+        "third_party/stb"
       ],
       "tests": [
         "tests/tilemap"
@@ -608,7 +610,9 @@
         "third_party/stb"
       ],
       "tests": [
-        "tests/render"
+        "tests/render",
+        "tests/assets/gltf_writer.hpp",
+        "tests/assets/skinned_model.hpp"
       ]
     },
     "shadercompiler": {

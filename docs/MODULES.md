@@ -68,5 +68,8 @@ libraries from `cmake/GamutDependencies.cmake`), `paths` (folders it needs) and 
 - If a module starts using a new folder (a `third_party/` library, data), add it to its `paths`.
   `manifest.py check` fails when a module's CMakeLists.txt reads a `${PROJECT_SOURCE_DIR}/...` path
   that neither it, its dependencies nor `always` download.
+  It also fails when a module's test includes a file by a relative path (`#include
+  "../timing_budget.hpp"`) outside its `tests`, a dependency's or `always`; shared test headers go
+  in `always` (ADR-2695).
   The CI `modules` job builds a sparse physics checkout, so a missing path shows up as a build
   failure there.

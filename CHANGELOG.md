@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Build: sparse module checkouts (`get_gamut.py`) include the shared test header `tests/timing_budget.hpp`, the tilemap module's `third_party/stb` and the render tests' asset helpers again, and `manifest.py check` catches module tests that include files outside their checkout (ADR-2695).
 - Procedural graph rebuilds keep and move the objects of points that survive an edit instead of destroying and spawning everything again (ADR-2693).
 - Procedural graphs gain Copy Points, which stamps a source pattern onto every point, turned and scaled with it (ADR-2692).
 - Physics: raycasts that ignore an entity and pass no mask now see only what that entity's body collides with under the collision matrix and collider masks, in C++ (`kDefaultQueryMask`) and Luau; pass `physics.mask()` (or `kAllLayers`) for the old result. AI query rays and embodiment ground probes use it (ADR-2691).
