@@ -1130,6 +1130,140 @@ std::string parse_outfit_line(Outfit& outfit, std::string_view key, std::span<co
     return "unknown outfit line '" + std::string(key) + "'";
 }
 
+// ---- Wardrobe editing (ADR-2662) ---------------------------------------------------------------
+// The ranges and neutrals below are the clamps and defaults fit_for() and dress() apply, so a
+// control at its neutral builds exactly what the unset override builds.
+
+std::vector<GarmentControl> garment_controls(Garment type) {
+    std::vector<GarmentControl> c;
+    if (std::size_t(type) >= kGarmentCount) return c;
+    const Cut cut = kCuts[std::size_t(type)];
+    const TubeCut tube = tube_cut(type);
+    const auto add = [&](std::string_view key, std::string_view label, std::string_view tip, std::optional<float> GarmentOptions::* f,
+                         float lo, float hi, float neutral, bool integer = false) {
+        c.push_back({key, label, tip, f, lo, hi, neutral, integer});
+    };
+    using G = GarmentOptions;
+    switch (cut.kind) {
+    case Kind::Top:
+        if (tube.on) add("hem", "Hem", "Where the hem falls, from the hips (0.1) to the ankles (1)", &G::hem, 0.1f, 1.0f, tube.hem);
+        else add("hem", "Hem", "Hem below the hips in torso lengths; negative crops it above them", &G::hem, -0.8f, 0.6f, cut.hem);
+        if (type != Garment::Camisole)
+            add("sleeve", "Sleeve length", "Sleeve end as a share of the arm; 0 is sleeveless", &G::sleeve, 0.0f, 1.0f, cut.sleeve);
+        add("neck", "Neckline drop", "How far the front neckline drops, in torso lengths", &G::neck, 0.0f, 0.6f, cut.neck);
+        add("plunge", "V-neck", "Extra depth of a V at the centre front", &G::plunge, 0.0f, 0.8f, type == Garment::Robe ? 0.30f : 0.0f);
+        if (type == Garment::Jacket || type == Garment::Robe || type == Garment::LongSleeve || type == Garment::Sweatshirt)
+            add("open", "Open front", "Half-width of an open front in metres; 0 is closed", &G::open, 0.0f, 0.25f, 0.0f);
+        if (type != Garment::Camisole && type != Garment::CropTop) {
+            add("collar", "Collar", "Collar stand and lapel width along the neckline, metres", &G::collar, 0.0f, 0.15f, 0.0f);
+            if (!tube.on) add("halter", "Halter strap", "Halter strap width in metres: bare shoulders and back", &G::halter, 0.0f, 0.06f, 0.0f);
+        }
+        if (type == Garment::Camisole) {
+            add("strap", "Strap width", "Spaghetti strap width, metres", &G::strap, 0.003f, 0.03f, 0.006f);
+            add("bow", "Bow", "Ribbon bow span at the centre front, metres; 0 is none", &G::bow, 0.0f, 0.08f, 0.028f);
+        }
+        break;
+    case Kind::Skirt:
+        add("hem", "Hem", "Where the hem falls, from the hips (0.1) to the ankles (1)", &G::hem, 0.1f, 1.0f, tube.hem);
+        add("neck", "Waist rise", "Waistband above the hip joint in torso lengths; negative is low-rise", &G::neck, -0.25f, 0.3f, tube.top);
+        break;
+    case Kind::Bottom:
+    case Kind::Leggings:
+    case Kind::Briefs:
+        add("neck", "Waist rise", "Waistband above the hip joint in torso lengths; negative is low-rise", &G::neck, -0.25f, 0.3f, cut.neck);
+        break;
+    case Kind::Band:
+        add("at", "Height", "Band centre above the hip joint, torso lengths", &G::at, -0.5f, 1.2f, 0.0f);
+        add("width", "Width", "Band width, metres", &G::width, 0.005f, 0.3f, 0.035f);
+        add("buckle", "Buckle", "Metal buckle height on the centre front, metres; 0 is none", &G::buckle, 0.0f, 0.08f, 0.0f);
+        add("offset", "Buckle offset", "Buckle position across the front, metres", &G::offset, -0.3f, 0.3f, 0.0f);
+        break;
+    case Kind::Strap:
+        add("at", "Lowest point", "Lowest point of the straps above the hip joint, torso lengths", &G::at, -0.5f, 1.2f, 0.55f);
+        add("width", "Width", "Strap width, metres", &G::width, 0.005f, 0.1f, 0.022f);
+        add("offset", "Spacing", "Distance of each strap from the midline, metres (0.085 on an average torso)", &G::offset, 0.0f,
+            0.25f, 0.085f);
+        add("buckle", "Sliders", "A metal slider on each strap, height in metres; 0 is none", &G::buckle, 0.0f, 0.08f, 0.0f);
+        break;
+    case Kind::Shoes:
+        add("sole", "Sole height", "Sole thickness under the foot, metres; lifts the character", &G::sole, 0.008f, 0.06f, 0.016f);
+        add("laces", "Laces", "Laces over the instep", &G::laces, 0.0f, 1.0f, type == Garment::Sneakers ? 1.0f : 0.0f, true);
+        break;
+    case Kind::Socks:
+    case Kind::Gloves: break;
+    }
+    if (tube.on) {
+        add("flare", "Flare", "How much the hem widens per metre of drop", &G::flare, 0.0f, 0.6f, tube.flare);
+        add("pleats", "Pleats", "Pleats folded round the skirt; 0 is plain", &G::pleats, 0.0f, 64.0f, 0.0f, true);
+        add("pleat_depth", "Pleat depth", "Pleat fold depth, metres", &G::pleat_depth, 0.004f, 0.04f, 0.014f);
+        add("box", "Box pleats", "Box pleats (both ways) instead of knife pleats (one way)", &G::box, 0.0f, 1.0f, 0.0f, true);
+    }
+    if (drape_spec(type, kGarments[std::size_t(type)].fabric).on)
+        add("drape", "Drape", "Slack that settles into folds: 0 is the fitted shell, 1 the default", &G::drape, 0.0f, 2.0f, 1.0f);
+    add("gloss", "Gloss", "0 is matte, 1 patent", &G::gloss, 0.0f, 1.0f, 0.0f);
+    return c;
+}
+
+float control_value(const GarmentOptions& o, const GarmentControl& c) noexcept {
+    if (!c.field) return c.neutral;
+    const std::optional<float>& v = o.*(c.field);
+    return v && std::isfinite(*v) ? std::clamp(*v, c.min, c.max) : c.neutral;
+}
+
+void set_control(GarmentOptions& o, const GarmentControl& c, float value) noexcept {
+    if (!c.field) return;
+    if (!std::isfinite(value)) value = c.neutral;
+    value = std::clamp(value, c.min, c.max);
+    if (c.integer) value = std::round(value);
+    // Pleats below dress()'s minimum of 8 mean "plain".
+    if (c.field == &GarmentOptions::pleats && value > 0.0f && value < 8.0f) value = 8.0f;
+    if (std::abs(value - c.neutral) <= 1e-4f) o.*(c.field) = std::nullopt;
+    else o.*(c.field) = value;
+}
+
+std::string_view garment_slot(Garment type) noexcept {
+    return std::size_t(type) < kGarmentCount ? kGarments[std::size_t(type)].slot : std::string_view{};
+}
+
+std::size_t wear(Outfit& outfit, const GarmentOptions& garment) {
+    if (std::size_t(garment.type) >= kGarmentCount) return 0;
+    const std::string_view slot = garment_slot(garment.type);
+    const bool is_dress = garment.type == Garment::Dress;
+    const bool is_bottom = slot == "bottom";
+    const auto clashes = [&](const GarmentOptions& x) {
+        if (x.type == garment.type) return true;
+        const std::string_view s = garment_slot(x.type);
+        if (s == slot && slot != "belt") return true;
+        if (is_dress && s == "bottom") return true;          // a dress replaces the skirt or trousers
+        if (is_bottom && x.type == Garment::Dress) return true; // and they take it off
+        return false;
+    };
+    const std::size_t before = outfit.items.size();
+    std::erase_if(outfit.items, clashes);
+    const std::size_t replaced = before - outfit.items.size();
+    outfit.items.push_back(garment);
+    return replaced;
+}
+
+bool take_off(Outfit& outfit, std::size_t index) {
+    if (index >= outfit.items.size()) return false;
+    outfit.items.erase(outfit.items.begin() + std::ptrdiff_t(index));
+    return true;
+}
+
+std::vector<std::size_t> worn_order(const Outfit& outfit) {
+    const bool robe = std::any_of(outfit.items.begin(), outfit.items.end(), [](const GarmentOptions& x) { return x.type == Garment::Robe; });
+    const auto layer_of = [robe](const GarmentOptions& x) {
+        if (std::size_t(x.type) >= kGarmentCount) return 99;
+        return robe && x.type == Garment::Belt ? 7 : int(kGarments[std::size_t(x.type)].layer);
+    };
+    std::vector<std::size_t> order(outfit.items.size());
+    for (std::size_t i = 0; i < order.size(); ++i) order[i] = i;
+    std::stable_sort(order.begin(), order.end(),
+                     [&](std::size_t a, std::size_t b) { return layer_of(outfit.items[a]) < layer_of(outfit.items[b]); });
+    return order;
+}
+
 // ---- Penetration test (ADR-1700) ---------------------------------------------------------------
 
 ClothPenetration cloth_penetration(const Body& body, std::span<const Vec3> positions) {
@@ -2194,7 +2328,7 @@ bool dress(Body& body, const Outfit& outfit, DressStats* stats) {
             const float cx = L.hips.x, cz = L.hips.z;
             const int side_l = L.knee[0].x >= L.hips.x ? 1 : -1; // +x side of the left leg
             // Pleats (ADR-2631): eight columns per pleat, so each fold has a sloped face and a sharp return.
-            const int n_pleats = o.pleats ? int(std::lround(std::clamp(*o.pleats, 8.0f, 64.0f))) : 0;
+            const int n_pleats = o.pleats && *o.pleats >= 0.5f ? int(std::lround(std::clamp(*o.pleats, 8.0f, 64.0f))) : 0; // ADR-2662: 0 is plain
             const int M = n_pleats > 0 ? std::max(72, n_pleats * 8) : 72;
             const int R = std::max(3, int(std::ceil((y_top - y_hem) / (0.015f * k))) + 1);
             // Points to wrap: skin (not arms or hands) and garments already on, binned by height.

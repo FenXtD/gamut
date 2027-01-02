@@ -4192,7 +4192,7 @@ void Editor::handle_shortcuts() {
         return;
     }
     // The Material Editor and String Tables have their own undo (ADR-0514, ADR-0562).
-    const bool material_keys = material_focused_ || string_tables_focused_;
+    const bool material_keys = material_focused_ || string_tables_focused_ || character_creator_focused_; // ADR-2662: the Creator too
     if (editing && shortcut_pressed(ShortcutAction::Save)) {
         if (scene_path_.empty()) show_save_as_ = true;
         else if (auto st = save_scene(); !st.ok()) notify(st.error().message, true);

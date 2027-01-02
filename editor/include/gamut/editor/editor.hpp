@@ -5073,6 +5073,7 @@ private:
     void park_material_history();
     void forget_parked_material(const std::string& path);
     bool material_focused_{false};
+    bool character_creator_focused_{false}; // the Character Creator keeps its own undo (ADR-2662)
     // Saves material_edit_ when it differs from material_saved_ and records one undo step.
     Status commit_material_edit();
     void clear_material_history() noexcept;

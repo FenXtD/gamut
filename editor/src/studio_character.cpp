@@ -42,6 +42,7 @@
 #include <future>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <random>
 #include <string>
@@ -149,6 +150,12 @@ struct CreatorState {
     std::future<anatomy::mimic::ConformResult> conform_job;
     std::string conform_status; // the last fit's summary or error
     bool conform_failed{false};
+    // Undo and redo of character edits (ADR-2662): whole (design, look) states, committed when an
+    // edit finishes. history_label names the next commit when the edit itself knows best (Open,
+    // a preset, Randomize); otherwise mimic::describe_change() names it.
+    anatomy::mimic::EditHistory history;
+    std::string history_label;
+    std::uint64_t random_seed{0}; // the last Randomize draw, shown so a character can be drawn again
 };
 
 CreatorState& state() {
@@ -395,6 +402,195 @@ bool conform_card(CreatorState& s, Editor& editor) {
 
 // MIMIC Human controls: presets, measurement sliders, height, identity components, look, hair.
 // Returns true when an edit finished this frame.
+// Wardrobe (ADR-2662): the look's outfit as a list from the skin outwards, each garment with its
+// colour, fabric, fit and length and the cut controls mimic::garment_controls() lists for it. The
+// preview dresses the body on release (with hair, on the worker), so edits never stall the Studio.
+bool wardrobe_card(CreatorState& s) {
+    namespace tk = ui::tokens;
+    bool committed = false;
+    mimic::Outfit& o = s.look.outfit;
+    if (!(s.filter.empty() || kit::contains_icase("wardrobe clothing clothes garment outfit shoes footwear skirt dress", s.filter)))
+        return false;
+    const std::string badge = o.items.empty() ? std::string{} : std::format("{} worn", o.items.size());
+    if (!kit::component_card("Wardrobe", kit::Icon::Material, tk::kSuccess, nullptr, badge, !s.filter.empty())) return false;
+    const auto infos = mimic::garments();
+    // Outfits: a preset replaces what is worn; Undress takes everything off.
+    kit::begin_props();
+    if (ImGui::BeginCombo(kit::prop("Outfit"), "Preset...")) {
+        for (const mimic::OutfitPreset& pr : mimic::outfit_presets())
+            if (ImGui::Selectable(std::string(pr.label).c_str())) {
+                mimic::Outfit next = mimic::outfit_preset(pr.id);
+                next.hide_skin = o.hide_skin, next.texture_size = o.texture_size;
+                o = std::move(next);
+                committed = true;
+            }
+        ImGui::EndCombo();
+    }
+    kit::tooltip("Replaces the whole outfit with a preset; every garment stays editable");
+    // Add a garment, grouped by the slot it fills; a garment replaces the one in its slot.
+    if (ImGui::BeginCombo(kit::prop("Add"), "Garment...")) {
+        static constexpr std::string_view kSlots[] = {"under", "top", "outer", "bottom", "legs", "feet", "shoes", "belt", "hands"};
+        static constexpr const char* kSlotLabels[] = {"Underwear", "Tops and dresses", "Outerwear", "Bottoms", "Legwear",
+                                                      "Socks", "Footwear", "Belts and straps", "Hands"};
+        for (std::size_t k = 0; k < std::size(kSlots); ++k) {
+            kit::section_label(kSlotLabels[k]);
+            for (std::size_t i = 0; i < infos.size(); ++i) {
+                if (infos[i].slot != kSlots[k]) continue;
+                const bool worn = std::any_of(o.items.begin(), o.items.end(), [&](const mimic::GarmentOptions& g) { return std::size_t(g.type) == i; });
+                if (ImGui::Selectable(std::string(infos[i].label).c_str(), worn)) {
+                    mimic::GarmentOptions g;
+                    g.type = mimic::Garment(i);
+                    (void)mimic::wear(o, g);
+                    committed = true;
+                }
+            }
+        }
+        ImGui::EndCombo();
+    }
+    kit::tooltip("A new garment replaces the one worn in the same place (new shoes replace the old ones)");
+    kit::end_props();
+    if (o.items.empty()) {
+        ImGui::TextDisabled("Nothing worn. Start from an outfit or put on a garment.");
+    } else {
+        // From the skin outwards, as dress() layers them.
+        const auto order = mimic::worn_order(o);
+        std::optional<std::size_t> remove;
+        const auto fabrics = mimic::fabric_names();
+        for (const std::size_t idx : order) {
+            mimic::GarmentOptions& g = o.items[idx];
+            const mimic::GarmentInfo& info = infos[std::size_t(g.type)];
+            ImGui::PushID(int(idx));
+            const std::string header = std::format("{}##garment", info.label);
+            const float right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
+            // A search naming a garment ("skirt") opens it.
+            if (!s.filter.empty() && kit::contains_icase(info.label, s.filter)) ImGui::SetNextItemOpen(true, ImGuiCond_Once);
+            const bool open = ImGui::TreeNodeEx(header.c_str(), ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_AllowOverlap |
+                                                              ImGuiTreeNodeFlags_NoTreePushOnOpen); // full-width rows, room for resets
+            ImGui::SameLine(std::max(right - ImGui::CalcTextSize("Remove").x - 2.0f * ImGui::GetStyle().FramePadding.x, 140.0f));
+            if (ImGui::SmallButton("Remove")) remove = idx;
+            kit::tooltip("Take this garment off");
+            if (open) {
+                kit::begin_props();
+                std::array<float, 3> c = g.color[0] >= 0 ? g.color : info.color;
+                if (color_row("Colour", c)) g.color = c, committed = true;
+                else if (!(c == (g.color[0] >= 0 ? g.color : info.color))) g.color = c; // live while dragging
+                if (g.color[0] >= 0 && reset_button(true)) g.color = {-1, -1, -1}, committed = true;
+                const int fab = g.fabric >= 0 ? g.fabric : int(info.fabric);
+                if (ImGui::BeginCombo(kit::prop("Fabric"), std::string(fabrics[std::size_t(fab)]).c_str())) {
+                    for (std::size_t f = 0; f < fabrics.size(); ++f)
+                        if (ImGui::Selectable(std::string(fabrics[f]).c_str(), int(f) == fab)) {
+                            g.fabric = int(f) == int(info.fabric) ? -1 : int(f);
+                            committed = true;
+                        }
+                    ImGui::EndCombo();
+                }
+                committed |= float_row("Fit", g.fit, 0.5f, 2.0f, 1.0f, "%.2f", "Snug (0.5) .. loose (2): ease and drape");
+                committed |= float_row("Length", g.length, 0.5f, 1.5f, 1.0f, "%.2f", "Sleeve, leg and hem length");
+                for (const mimic::GarmentControl& gc : mimic::garment_controls(g.type)) {
+                    const std::string label(gc.label), tip(gc.tooltip);
+                    float v = mimic::control_value(g, gc);
+                    bool done = false;
+                    ImGui::PushID(std::string(gc.key).c_str());
+                    if (gc.integer && gc.max <= 1.0f) {
+                        bool on = v > 0.5f;
+                        if (ImGui::Checkbox(kit::prop(label.c_str()), &on)) v = on ? 1.0f : 0.0f, done = true;
+                        kit::tooltip(tip.c_str());
+                    } else if (gc.integer) {
+                        int n = int(std::lround(v));
+                        ImGui::SliderInt(kit::prop(label.c_str()), &n, int(gc.min), int(gc.max));
+                        v = float(n);
+                        done = ImGui::IsItemDeactivatedAfterEdit();
+                        kit::tooltip(tip.c_str());
+                    } else {
+                        done = float_row(label.c_str(), v, gc.min, gc.max, gc.neutral, gc.max - gc.min < 0.2f ? "%.3f" : "%.2f", tip.c_str());
+                    }
+                    ImGui::PopID();
+                    mimic::set_control(g, gc, v);
+                    committed |= done;
+                }
+                kit::end_props();
+            }
+            ImGui::PopID();
+        }
+        if (remove) {
+            (void)mimic::take_off(o, *remove);
+            committed = true;
+        }
+        kit::begin_props();
+        if (ImGui::Checkbox(kit::prop("Hide covered skin"), &o.hide_skin)) committed = true;
+        kit::tooltip("Skin well inside the garments is not drawn, so it cannot poke through in motion");
+        static constexpr std::uint32_t kSizes[] = {0, 256, 512, 1024};
+        static constexpr const char* kSizeLabels[] = {"Flat colours", "256", "512", "1024"};
+        int si = 2;
+        for (int i = 0; i < 4; ++i)
+            if (kSizes[i] == o.texture_size) si = i;
+        if (ImGui::Combo(kit::prop("Fabric maps"), &si, kSizeLabels, 4)) o.texture_size = kSizes[si], committed = true;
+        kit::tooltip("Procedural knit, weave, denim and leather maps per garment (texture size)");
+        if (ImGui::Button("Undress")) o.items.clear(), committed = true;
+        kit::end_props();
+    }
+    ImGui::PushTextWrapPos(0);
+    ImGui::TextDisabled("Garments are cut from this body, so they fit every shape; the preview dresses on release.");
+    ImGui::PopTextWrapPos();
+    return committed;
+}
+
+// Accessories (ADR-2662 over ADR-0673): glasses, an earring, a choker and a necklace, each fitted to
+// this head and neck.
+bool accessories_card(CreatorState& s) {
+    namespace tk = ui::tokens;
+    if (!(s.filter.empty() || kit::contains_icase("accessories glasses earring jewellery jewelry choker necklace", s.filter)))
+        return false;
+    mimic::Accessories& a = s.look.accessories;
+    const int n = int(a.glasses) + int(a.earring) + int(a.choker) + int(a.necklace);
+    const std::string badge = n ? std::format("{} on", n) : std::string{};
+    if (!kit::component_card("Accessories", kit::Icon::Material, tk::kSuccess, nullptr, badge, !s.filter.empty())) return false;
+    bool committed = false;
+    kit::begin_props();
+    const auto toggle = [&](const char* label, bool& on, const char* tip) {
+        if (ImGui::Checkbox(kit::prop(label), &on)) committed = true;
+        kit::tooltip(tip);
+        return on;
+    };
+    if (toggle("Glasses", a.glasses, "Wire frames fitted to the eyes, nose bridge and ears")) {
+        mimic::GlassesOptions& g = a.glasses_options;
+        const mimic::GlassesOptions d;
+        committed |= float_row("Lens width", g.lens_width_mm, 35.0f, 70.0f, d.lens_width_mm, "%.0f mm");
+        committed |= float_row("Lens height", g.lens_height_mm, 20.0f, 55.0f, d.lens_height_mm, "%.0f mm");
+        committed |= float_row("Roundness", g.roundness, 0.0f, 1.0f, d.roundness, "%.2f", "Square (0) .. oval (1)");
+        committed |= float_row("Bridge", g.bridge_mm, 10.0f, 26.0f, d.bridge_mm, "%.0f mm");
+        committed |= float_row("Rim wire", g.wire_mm, 0.6f, 4.0f, d.wire_mm, "%.1f mm", "Thin wire (1) .. thick acetate (4)");
+        committed |= color_row("Frame colour", g.frame_color);
+        committed |= float_row("Lens tint", g.lens_color[3], 0.0f, 0.9f, d.lens_color[3], "%.2f", "Clear (0) .. sunglasses");
+    }
+    if (toggle("Earring", a.earring, "A hoop or drop through the left earlobe")) {
+        mimic::EarringOptions& e = a.earring_options;
+        const mimic::EarringOptions d;
+        committed |= float_row("Hoop radius", e.hoop_mm, 2.0f, 20.0f, d.hoop_mm, "%.1f mm");
+        committed |= float_row("Drop", e.drop_mm, 0.0f, 40.0f, d.drop_mm, "%.0f mm");
+        bool right = e.side < 0;
+        if (ImGui::Checkbox(kit::prop("Right ear"), &right)) e.side = right ? -1 : 1, committed = true;
+        committed |= color_row("Metal", e.color);
+    }
+    if (toggle("Choker", a.choker, "A band round the neck, with an optional buckle")) {
+        mimic::ChokerOptions& c = a.choker_options;
+        const mimic::ChokerOptions d;
+        committed |= float_row("Height", c.height, 0.2f, 0.9f, d.height, "%.2f", "Neck joint (0) .. under the jaw (1)");
+        committed |= float_row("Width", c.width_mm, 5.0f, 40.0f, d.width_mm, "%.0f mm");
+        if (ImGui::Checkbox(kit::prop("Buckle"), &c.buckle)) committed = true;
+        committed |= color_row("Colour", c.color);
+    }
+    if (toggle("Necklace", a.necklace, "A chain draped over the collarbones, with an optional pendant")) {
+        mimic::NecklaceOptions& c = a.necklace_options;
+        const mimic::NecklaceOptions d;
+        committed |= float_row("Drop", c.drop_mm, 40.0f, 260.0f, d.drop_mm, "%.0f mm", "How far the front hangs below the back");
+        if (ImGui::Checkbox(kit::prop("Pendant"), &c.pendant)) committed = true;
+        committed |= color_row("Metal", c.color);
+    }
+    kit::end_props();
+    return committed;
+}
+
 bool mimic_controls(CreatorState& s) {
     namespace tk = ui::tokens;
     bool committed = false;
@@ -411,16 +607,18 @@ bool mimic_controls(CreatorState& s) {
     for (const mimic::Preset& pr : mimic::presets()) {
         const std::string label(pr.label);
         wrap(label.c_str());
-        if (ImGui::Button(label.c_str())) d = pr.design, committed = true;
+        if (ImGui::Button(label.c_str())) d = pr.design, committed = true, s.history_label = "Preset " + label;
     }
     static float spread = 1.0f;
     wrap("Randomize");
     if (ImGui::Button("Randomize")) {
         static std::mt19937_64 rng{std::random_device{}()};
-        const std::uint64_t seed = rng();
+        const std::uint64_t seed = rng() % 1000000000ull; // short enough to note down and type back
+        s.random_seed = seed;
         d = mimic::random(seed, spread);
         if (s.randomize_look) s.look = mimic::random_look(seed, s.look);
         committed = true;
+        s.history_label = std::format("Randomize {}", seed);
     }
     kit::tooltip("A plausible random person (the same seed gives the same body on every platform)");
     wrap("Look too");
@@ -430,6 +628,16 @@ bool mimic_controls(CreatorState& s) {
     if (ImGui::Button("Reset")) d = {}, committed = true;
     kit::begin_props();
     committed |= float_row("Variety", spread, 0.0f, 2.0f, 1.0f, "%.2f", "How far Randomize strays from the average");
+    // ADR-2662: the seed of the last draw. The same seed and variety give the same person on every
+    // platform, so a character can be noted down and drawn again.
+    ImGui::InputScalar(kit::prop("Seed"), ImGuiDataType_U64, &s.random_seed);
+    kit::tooltip("The last Randomize seed; type one and press Enter to draw that person again");
+    if (ImGui::IsItemDeactivatedAfterEdit()) {
+        d = mimic::random(s.random_seed, spread);
+        if (s.randomize_look) s.look = mimic::random_look(s.random_seed, s.look);
+        committed = true;
+        s.history_label = std::format("Randomize {}", s.random_seed);
+    }
     kit::end_props();
 
     // Heritage (ADR-0792): a whole person from a mix of ancestral regions, for users who do not
@@ -1010,6 +1218,8 @@ bool mimic_controls(CreatorState& s) {
         kit::end_props();
         ImGui::TextDisabled("Facial hair moves with the jaw and mouth shapes.");
     }
+    committed |= wardrobe_card(s);     // ADR-2662
+    committed |= accessories_card(s);  // ADR-2662
     if (kit::component_card("Export", kit::Icon::Save, tk::kAccent, nullptr, {}, false)) {
         kit::begin_props();
         ImGui::Checkbox(kit::prop("Baked LODs"), &s.lods);
@@ -1309,6 +1519,7 @@ void Editor::draw_character_creator() {
     if (!show_character_creator_) return;
     ImGui::SetNextWindowSize(ImVec2(420, 720), ImGuiCond_FirstUseEver);
     if (!ImGui::Begin(panel_title(Panel::CharacterCreator), &show_character_creator_)) {
+        character_creator_focused_ = false;
         ImGui::End();
         return;
     }
@@ -1318,8 +1529,15 @@ void Editor::draw_character_creator() {
     if (static bool once = false; !once) {
         // GAMUT_CREATOR_PREVIEW=mimic,... opens on MIMIC Human (screenshots, QA).
         once = true;
-        if (const char* env = std::getenv("GAMUT_CREATOR_PREVIEW"); env && std::string_view(env).find("mimic") != std::string_view::npos)
+        if (const char* env = std::getenv("GAMUT_CREATOR_PREVIEW"); env && std::string_view(env).find("mimic") != std::string_view::npos) {
             s.model = CreatorModel::Mimic;
+            // ...,outfit:casual dresses the character and ...,filter:wardrobe filters the cards (ADR-2662).
+            for (const auto part : std::views::split(std::string_view(env), ',')) {
+                const std::string_view tok(part.begin(), part.end());
+                if (tok.starts_with("outfit:")) s.look.outfit = mimic::outfit_preset(tok.substr(7));
+                else if (tok.starts_with("filter:")) s.filter = std::string(tok.substr(7));
+            }
+        }
     }
 
     ImGui::PushTextWrapPos(0);
@@ -1335,6 +1553,34 @@ void Editor::draw_character_creator() {
         kit::tooltip("MIMIC Human: scan-derived body with eyes, teeth, 52 face shapes, skin maps and hair");
     }
     const bool is_mimic = s.model == CreatorModel::Mimic;
+
+    // Undo and redo (ADR-2662): the Creator keeps its own history of the character, so Ctrl+Z here
+    // steps back through character edits rather than scene edits.
+    character_creator_focused_ = is_mimic && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
+    if (is_mimic) {
+        const auto apply = [&s](const mimic::CharacterState* st) {
+            if (!st) return;
+            s.design = st->design;
+            s.look = st->look;
+        };
+        ImGui::BeginDisabled(!s.history.can_undo());
+        if (ImGui::Button("Undo")) apply(s.history.undo());
+        ImGui::EndDisabled();
+        if (s.history.can_undo()) kit::tooltip(std::format("Undo {} ({})", s.history.undo_label(), shortcuts_.label(ShortcutAction::Undo)).c_str());
+        ImGui::SameLine(0, 4);
+        ImGui::BeginDisabled(!s.history.can_redo());
+        if (ImGui::Button("Redo")) apply(s.history.redo());
+        ImGui::EndDisabled();
+        if (s.history.can_redo()) kit::tooltip(std::format("Redo {} ({})", s.history.redo_label(), shortcuts_.label(ShortcutAction::Redo)).c_str());
+        if (s.history.size() > 1) {
+            ImGui::SameLine();
+            ImGui::TextDisabled("%zu of %zu", s.history.position() + 1, s.history.size());
+        }
+        if (character_creator_focused_ && !ImGui::GetIO().WantTextInput && !ImGui::IsAnyItemActive()) {
+            if (shortcut_pressed(ShortcutAction::Undo)) apply(s.history.undo());
+            else if (shortcut_pressed(ShortcutAction::Redo)) apply(s.history.redo());
+        }
+    }
 
     // Name and existing bodies.
     kit::begin_props();
@@ -1367,6 +1613,7 @@ void Editor::draw_character_creator() {
                         s.design = parsed.design;
                         s.look = look.look;
                         s.name = std::filesystem::path(f).stem().string();
+                        s.history_label = "Open " + s.name;
                         for (const auto& w : parsed.warnings)
                             notify("Open body: " + w, true);
                         for (const auto& w : look.warnings)
@@ -1449,6 +1696,15 @@ void Editor::draw_character_creator() {
 
     if (is_mimic) committed |= mimic_controls(s);
     if (is_mimic) committed |= conform_card(s, *this);
+    if (is_mimic) {
+        // ADR-2662: record finished edits. While a slider is held the state is not committed, so one
+        // drag is one undo step.
+        const mimic::CharacterState now{s.design, s.look};
+        if (!s.history.current()) s.history.reset(now, "Start");
+        else if (!ImGui::IsAnyItemActive() && !(*s.history.current() == now))
+            (void)s.history.commit(now, s.history_label.empty() ? mimic::describe_change(*s.history.current(), now) : s.history_label);
+        if (!ImGui::IsAnyItemActive()) s.history_label.clear();
+    }
     if (!is_mimic) {
         // Presets.
         kit::section_label("Start from");

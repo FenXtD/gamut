@@ -1238,6 +1238,20 @@ and hair colours), a Hair card (style, length, density, seed) and an Export card
 baked LODs). While a slider is held the preview follows the bare body (about 10 ms); on release it
 is dressed with hair and, if Preview maps is on, a 256² skin bake shown as vertex colours.
 
+The Wardrobe card lists the worn garments in dressing order, each with its fit and cut controls
+(`mimic::garment_controls(kind)`: cut, length, ease, fabric, pleats, flare, cuff, colour and the
+rest of the `wear` keys a garment reads) and a Remove button; Add garment puts on any catalogue
+garment, replacing what its slot holds (`mimic::wear`, `take_off`, `worn_order`). The Accessories
+card turns the glasses, earring, choker and necklace on and off and edits their sizes and colours. Both write the same `wear`
+and accessory lines a `.gbody` stores, so the card and the file stay one source.
+
+The Creator keeps its own undo history of the character (`mimic::EditHistory`, 200 steps of whole
+design and look states). An edit is committed when the control is let go, so one slider drag is
+one step, and named after what changed (`mimic::describe_change`: "Wardrobe", "Face and Body",
+"Open <name>", "Randomize <seed>"). Ctrl+Z and Ctrl+Y (or Ctrl+Shift+Z) act on it while the Creator
+has focus; the scene's undo is untouched. Randomize shows its seed; typing a seed and pressing Enter
+draws that person again with the current Variety.
+
 A MIMIC `.gbody` is the design text followed by look lines, which older readers skip:
 
 ```

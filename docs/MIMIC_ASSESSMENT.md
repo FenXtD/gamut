@@ -58,7 +58,7 @@ person. Measured proportions of that fit against the reference: eye opening 0.13
    pink-neutral skin. The iris is lighter amber against a dark brown, and the lashes are sparse.
 5. Clothing (ADR-2631). Camisole, pleats, tartan and laced sneakers now exist, but the pleats are
    not simulated, a crease remains under the bust, and soles do not lift the body.
-6. Creator. There is no wardrobe card, and no likeness or benchmark view in the Studio.
+6. Creator. Wardrobe and Accessories cards and a character undo history landed with ADR-2662; there is still no likeness or benchmark view in the Studio.
 
 ## Images
 

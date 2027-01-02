@@ -629,4 +629,91 @@ TextResult parse_text(std::string_view text) {
     return r;
 }
 
+// ---- Edit history (ADR-2662) -----------------------------------------------------------------
+
+EditHistory::EditHistory(std::size_t limit) : limit_(std::max<std::size_t>(limit, 2)) {}
+
+void EditHistory::reset(const CharacterState& state, std::string label) {
+    entries_.clear();
+    entries_.push_back({state, std::move(label)});
+    cursor_ = 0;
+}
+
+bool EditHistory::commit(const CharacterState& state, std::string label, bool merge) {
+    if (entries_.empty()) {
+        reset(state, std::move(label));
+        return true;
+    }
+    if (entries_[cursor_].state == state) return false;
+    entries_.resize(cursor_ + 1); // a new edit drops the redo branch
+    // Merge into the last edit only when it can still be undone to the state before it.
+    if (merge && cursor_ > 0 && entries_[cursor_].label == label) {
+        entries_[cursor_].state = state;
+        if (entries_[cursor_ - 1].state == state) { // merged back to where it started: no edit left
+            entries_.pop_back();
+            --cursor_;
+        }
+        return true;
+    }
+    entries_.push_back({state, std::move(label)});
+    ++cursor_;
+    if (entries_.size() > limit_) {
+        const std::size_t drop = entries_.size() - limit_;
+        entries_.erase(entries_.begin(), entries_.begin() + std::ptrdiff_t(drop));
+        cursor_ -= drop;
+    }
+    return true;
+}
+
+std::string_view EditHistory::undo_label() const noexcept { return can_undo() ? std::string_view(entries_[cursor_].label) : std::string_view{}; }
+std::string_view EditHistory::redo_label() const noexcept {
+    return can_redo() ? std::string_view(entries_[cursor_ + 1].label) : std::string_view{};
+}
+
+const CharacterState* EditHistory::undo() noexcept {
+    if (!can_undo()) return nullptr;
+    --cursor_;
+    return &entries_[cursor_].state;
+}
+
+const CharacterState* EditHistory::redo() noexcept {
+    if (!can_redo()) return nullptr;
+    ++cursor_;
+    return &entries_[cursor_].state;
+}
+
+const CharacterState* EditHistory::current() const noexcept { return entries_.empty() ? nullptr : &entries_[cursor_].state; }
+
+std::string describe_change(const CharacterState& a, const CharacterState& b) {
+    std::vector<std::string_view> what;
+    const Params &pa = a.design.raw, &pb = b.design.raw;
+    if (pa.face != pb.face || pa.face_side != pb.face_side || pa.sculpt != pb.sculpt || pa.sculpt_side != pb.sculpt_side ||
+        pa.head_size != pb.head_size)
+        what.push_back("Face");
+    if (pa.gnm != pb.gnm || pa.facs_source != pb.facs_source) what.push_back("GNM head");
+    if (!(pa.brows == pb.brows) || !(pa.brow_side == pb.brow_side)) what.push_back("Brows");
+    if (pa.residual != pb.residual) what.push_back("Conform");
+    {
+        // Everything else in the design is the body: identity, proportions, girths, sliders, detail.
+        Params ra = pa, rb = pb;
+        ra.face = rb.face, ra.face_side = rb.face_side, ra.sculpt = rb.sculpt, ra.sculpt_side = rb.sculpt_side;
+        ra.head_size = rb.head_size, ra.gnm = rb.gnm, ra.facs_source = rb.facs_source, ra.brows = rb.brows;
+        ra.brow_side = rb.brow_side, ra.residual = rb.residual;
+        if (!(ra == rb) || !(a.design.sliders == b.design.sliders)) what.push_back("Body");
+    }
+    const Look &la = a.look, &lb = b.look;
+    if (!(la.skin == lb.skin) || la.texture_size != lb.texture_size || la.wrinkles != lb.wrinkles || la.flat_color != lb.flat_color)
+        what.push_back("Skin & eyes");
+    if (la.hair_style != lb.hair_style || la.hair_length != lb.hair_length || la.hair_density != lb.hair_density ||
+        la.hair_seed != lb.hair_seed || !(la.hair == lb.hair))
+        what.push_back("Hair");
+    if (la.beard_style != lb.beard_style || !(la.beard == lb.beard)) what.push_back("Facial hair");
+    if (!(la.outfit == lb.outfit)) what.push_back("Wardrobe");
+    if (!(la.accessories == lb.accessories)) what.push_back("Accessories");
+    if (!(la.pose == lb.pose)) what.push_back("Pose");
+    if (what.size() == 1) return std::string(what.front());
+    if (what.size() == 2) return std::string(what[0]) + " and " + std::string(what[1]);
+    return "Edit";
+}
+
 } // namespace gamut::anatomy::mimic

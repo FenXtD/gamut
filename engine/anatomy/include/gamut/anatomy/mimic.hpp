@@ -644,7 +644,7 @@ struct GarmentOptions {
     std::optional<float> flare;  // skirts, dresses, robes: hem widening per metre of drop (ADR-2430), 0 = straight
     std::optional<float> drape;  // tops and bottoms: drape amount (ADR-1700), 0 = the fitted shell, 1 = default slack, 2 = twice
     // ADR-2631.
-    std::optional<float> pleats;      // skirts, dresses, robes: pleat count round the tube (8 .. 64), unset = plain
+    std::optional<float> pleats;      // skirts, dresses, robes: pleat count round the tube (8 .. 64), unset or 0 = plain
     std::optional<float> pleat_depth; // pleat fold depth (m, 0.004 .. 0.04; default 0.014)
     std::optional<float> box;         // 1 = box pleats (symmetric), 0 = knife pleats (all folded one way, the default)
     std::optional<float> strap;       // camisoles: spaghetti strap width (m, 0.003 .. 0.03; default 0.006)
@@ -705,6 +705,40 @@ struct ClothPenetration {
 // {preset}, "outfit.hide_skin" {0|1}, "outfit.textures" {N}. Returns an empty string or the warning.
 [[nodiscard]] std::string write_outfit(const Outfit& outfit);
 [[nodiscard]] std::string parse_outfit_line(Outfit& outfit, std::string_view key, std::span<const std::string_view> fields);
+
+// ---- Wardrobe editing (ADR-2662) -------------------------------------------------------------
+// What a wardrobe editor (the Creator's Wardrobe card, scripts) needs to offer a garment's cut
+// without knowing dress()'s internals: the cut overrides that garment reads, each with the range
+// dress() clamps it to and the value dress() uses when it is unset (`neutral`). Setting a control
+// back to its neutral clears the override, so a saved file only carries real changes.
+struct GarmentControl {
+    std::string_view key;     // the "wear" line key: "hem", "sleeve", ...
+    std::string_view label;   // "Hem", "Sleeve length", ...
+    std::string_view tooltip; // one line for UIs
+    std::optional<float> GarmentOptions::* field{nullptr};
+    float min{0}, max{1}, neutral{0};
+    bool integer{false}; // pleat counts and on/off switches
+};
+// The controls `type` reads, in display order (empty for an unknown type). Fit and length are
+// GarmentOptions' own fields and always apply, so they are not listed.
+[[nodiscard]] std::vector<GarmentControl> garment_controls(Garment type);
+// A control's current value: the override, or its neutral when unset.
+[[nodiscard]] float control_value(const GarmentOptions& options, const GarmentControl& control) noexcept;
+// Sets a control, clamped to its range; a value within 1e-4 of the neutral clears the override.
+void set_control(GarmentOptions& options, const GarmentControl& control, float value) noexcept;
+// Where a garment sits: the slot it fills. Two garments of one slot are not worn together, except
+// in the "belt" slot (a belt and straps), so wear() replaces the old one.
+[[nodiscard]] std::string_view garment_slot(Garment type) noexcept;
+// Puts `garment` on: removes any item of the same type and, outside the "belt" slot, of the same
+// slot (a new pair of shoes replaces the old one), then appends it. A dress also replaces the
+// skirt or trousers worn under it, and a skirt or trousers take the dress off. Returns the number
+// of items it replaced.
+std::size_t wear(Outfit& outfit, const GarmentOptions& garment);
+// Takes off item `index`; false when out of range.
+bool take_off(Outfit& outfit, std::size_t index);
+// The outfit's items in the order dress() puts them on (by layer, then as listed): what a
+// wardrobe list shows from the skin outwards. Indices into outfit.items.
+[[nodiscard]] std::vector<std::size_t> worn_order(const Outfit& outfit);
 
 // ---- Facial hair (ADR-0638) --------------------------------------------------------------
 // Short hair cards on the beard area the skin painter uses for stubble (jaw, chin, upper lip and
@@ -1339,6 +1373,51 @@ struct LookResult {
     std::vector<std::string> warnings; // "line 4: ..."
 };
 [[nodiscard]] LookResult parse_look(std::string_view text);
+
+// ---- Edit history (ADR-2662) ---------------------------------------------------------------
+// Undo and redo for a character editor: a linear history of whole (Design, Look) states, each
+// labelled with the edit that produced it. An editor commits after every finished edit (a slider
+// released, a garment put on); commit() ignores a state equal to the current one, drops the redo
+// branch, and keeps at most `limit` states (the oldest go first). The state is the character, so
+// undoing it restores everything that is saved in its .gbody file and nothing else.
+struct CharacterState {
+    Design design;
+    Look look;
+    [[nodiscard]] bool operator==(const CharacterState&) const noexcept = default;
+};
+class EditHistory {
+public:
+    explicit EditHistory(std::size_t limit = 200);
+    // Forgets everything and starts from `state` (opening a file, switching model).
+    void reset(const CharacterState& state, std::string label = "Open");
+    // Records `state` as the result of edit `label`; false (nothing recorded) when it equals the
+    // current state. With `merge` and the same label as the last commit, that entry is replaced
+    // instead of a new one added, so a run of small edits (typing a value) is one undo step.
+    bool commit(const CharacterState& state, std::string label, bool merge = false);
+    [[nodiscard]] bool can_undo() const noexcept { return cursor_ > 0; }
+    [[nodiscard]] bool can_redo() const noexcept { return cursor_ + 1 < entries_.size(); }
+    // The label of the edit undo() / redo() would revert / replay ("" when there is none).
+    [[nodiscard]] std::string_view undo_label() const noexcept;
+    [[nodiscard]] std::string_view redo_label() const noexcept;
+    // Steps back or forward and returns the state to show; nullptr when there is nothing to do.
+    const CharacterState* undo() noexcept;
+    const CharacterState* redo() noexcept;
+    [[nodiscard]] const CharacterState* current() const noexcept;
+    [[nodiscard]] std::size_t size() const noexcept { return entries_.size(); }
+    [[nodiscard]] std::size_t position() const noexcept { return cursor_; }
+
+private:
+    struct Entry {
+        CharacterState state;
+        std::string label;
+    };
+    std::vector<Entry> entries_;
+    std::size_t cursor_{0};
+    std::size_t limit_{200};
+};
+// A short label for what changed between two states, for an undo menu: "Face", "Wardrobe",
+// "Hair", ... ("Edit" when several areas changed or nothing did).
+[[nodiscard]] std::string describe_change(const CharacterState& before, const CharacterState& after);
 // The design's body wearing `look`: generate(), then hair, then (texture_size > 0) baked
 // materials. Without textures, the skin part takes flat_color and brows / scalp hair the hair
 // colour. `textures` false skips the bake whatever texture_size says (fast previews).

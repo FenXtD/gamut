@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Character Creator (MIMIC): Wardrobe and Accessories cards edit the worn garments (outfit presets, add by slot, colour, fabric, fit, length and each garment's cut controls, remove) and the glasses, earring, choker and necklace; the Creator has its own undo and redo (buttons, Ctrl+Z / Ctrl+Y while it has focus) and Randomize shows a seed you can type back. New `mimic::garment_controls`, `set_control`, `wear`, `take_off`, `worn_order`, `EditHistory` and `describe_change`; an explicit `pleats 0` now builds a plain skirt (ADR-2662).
 - Hair: `groom::render_lookdev`, an offline close-up hair renderer: deep opacity self-shadowing from every light and a sky dome, the Chiang fibre BSDF, depth-sorted anti-aliased strands over supersampled meshes, hair shadows on the skin. The MIMIC hair review renders through it (`GAMUT_GROOM_LOOKDEV=<pixels>`), with brows and lashes as strands (ADR-2661).
 - MIMIC strand hair: locks grow as flat ribbons, bare scalp between them is filled, guides are lifted off the skin and the saved bald model keeps the baked scalp tone, so a strand ponytail covers the head like the card one (ADR-2660).
 - Hair panel: its sliders take their labels, ranges and tooltips from the `Groom` schema, as the Inspector does, and it gains Scene wind, the Solver choice, Face forward and a Guide cache section (ADR-2628).
