@@ -491,6 +491,11 @@ def workload_engine_test(ctx):
     # is "same_driver" (e.g. after re-blessing goldens on this GPU).
     if str(ctx.params.get("reference_tolerance", "cross_device")) != "same_driver":
         env["GAMUT_REFERENCE_TOLERANCE"] = "cross_device"
+    # Review renders (tests/render/gpu_mimic_render_tests.cpp) take their size from the job:
+    # params.render_size / params.texture_size set GAMUT_MIMIC_RENDER_SIZE / _TEXTURE_SIZE.
+    for key, var in (("render_size", "GAMUT_MIMIC_RENDER_SIZE"), ("texture_size", "GAMUT_MIMIC_TEXTURE_SIZE")):
+        if ctx.params.get(key):
+            env[var] = str(max(64, min(4096, int(ctx.params[key]))))
     env["XDG_RUNTIME_DIR"] = "/tmp/xdg"
     os.makedirs("/tmp/xdg", mode=0o700, exist_ok=True)
     subprocess.Popen("Xvfb :99 -screen 0 1920x1080x24 -nolisten tcp", shell=True,
