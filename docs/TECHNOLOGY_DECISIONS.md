@@ -21250,3 +21250,12 @@ The next-longest jobs were the thread sanitizer at 73 minutes and Linux Release 
 - Evidence (Linux, Release, GCC 15.2, Mesa lavapipe, 2 vCPU): `gamut run` of a new 3D project reports 42 systems, and the profile's `system.*` scopes name exactly the 36 earlier systems plus these six (the first commit mentioning each name was found with `git log -S`). `GAMUT_REQUIRE_GPU=1 ctest -R gamut_perf_budgets` passes (105 s).
 - Alternatives considered: merging the new systems back into fewer registrations (it would undo ADR-2618's parallel batches), or dropping the counter (it would stop catching accidental registrations).
 - Consequences and limits: a template that does not use trails, embodiment or procedural graphs still pays one empty query per tick for each; the simulation-LOD and interval mechanisms (ADR-0165) are the way to make them cheaper, not this budget.
+
+### ADR-2673: the Debug and sanitizer lanes skip the 24 new slow anatomy cases
+
+- Status: Accepted (2027-01-02).
+- Context: `gamut_anatomy_tests` hit its 45-minute cap (ADR-1473) in the ubuntu-latest Debug job of CI run 53271129778. The Debug and sanitizer lanes skip the cases in `tests/sanitizer_slow_cases.txt` (ADR-1331), which are meant to be every case of 2 s or more in Release, but the MIMIC conform, wardrobe, texture transfer, skin and lid cases added since the list was last extended were not on it.
+- Decision: the 24 cases of 2 s or more in Release that no pattern matched are appended, each as a prefix pattern of at most 60 characters with no commas. The Release jobs still run every case.
+- Evidence (Linux, Release, GCC 15.2, 2 vCPU): `gamut_anatomy_tests --duration=true` ran 325 cases in 711 s; the unlisted cases of 2 s or more took 185 s (the longest: wardrobe editing neutral 32.6 s, conform in another pose 31.8 s, conform residual layer 13.9 s). With the new list the lanes run 250 cases (274 before) taking 79 s in Release. `-ltc -tce=<list>` confirms exactly 24 more cases are excluded.
+- Alternatives considered: raising the cap (the Debug job would run longer on every push), or making each case faster (the right fix for the longest ones, conform and wardrobe editing, and still open).
+- Consequences and limits: these 24 cases run only in the Release jobs, so a Debug-only assertion in them is not caught in CI. The list still has to be extended by hand when slow cases are added.

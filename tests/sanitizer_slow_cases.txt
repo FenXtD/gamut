@@ -64,3 +64,28 @@ ADR-2665: *
 hairstyles leave the face clear*
 ADR-2667: *
 ADR-2668: *
+# Added 2027-01-02 (ADR-2673): cases of 2 s or more in Release that the Debug lane ran past its 45-minute cap with.
+MIMIC wardrobe editing: each control's neutral builds exactl*
+MIMIC conform: a body in another pose comes back with its po*
+MIMIC conform: the residual layer reaches a stylised head th*
+MIMIC texture transfer: after conform*
+MIMIC wardrobe editing: wear replaces garments in the same s*
+MIMIC wardrobe: the reference-sheet outfit builds straps*
+MIMIC conform: a body of another topology*
+MIMIC skin: the upper vermilion reaches past the lip's crest*
+MIMIC skin: half stubble darkens and cools the chin at portr*
+MIMIC conform: Google's GNM head*
+MIMIC: lid_crease defines or hoods the upper-lid crease*
+MIMIC skin: fantasy skin turns the face green and keeps the *
+MIMIC: scalp hair turns with the skin it lies on (ADR-1498)*
+MIMIC skin: the natural vermilion pales toward its border*
+MIMIC wardrobe: a collar folds the neckline back into lapels*
+Capture: retargeting a motion with a huge frame time stays b*
+MIMIC tied hair: tie height*
+MIMIC look: look.wrinkles bakes the wrinkle maps with the te*
+MIMIC texture transfer: a textured scan's colour lands on th*
+MIMIC wardrobe: wear lines round-trip through the look text *
+MIMIC wrinkles: each region's mask lies in its part of the f*
+MIMIC wardrobe: a shoe upper is a smooth last over the foot*
+MIMIC: a hair parting is a narrow line and the cards shade a*
+MIMIC hair dye: an ombre lightens the ends of near-black hai*

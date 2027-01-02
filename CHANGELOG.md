@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Tests: CI's Debug and sanitizer lanes skip 24 more anatomy cases that take 2 s or more in Release, so the Debug anatomy suite fits its time limit again (ADR-2673).
 - Tests: the template performance budgets count the trails, embodiment, procedural-graph and split animation and perception systems, 42 in all (ADR-2672).
 - Crash reporting: a Windows crash the C runtime reports as SIGSEGV, SIGFPE, SIGILL or SIGABRT now also gets its out-of-process minidump (ADR-2669).
 - Character Creator (MIMIC): a Haircut choice in the Hair card offers the 24 procedural haircuts, saved as strand hair (`assets/hair/<name>.vgroom`) in the look's hair colour and hairline; `.gbody` looks take `hair.cut <name>` (`mimic::Look::haircut`, `mimic::valid_haircut_name`), and `groom::mimic_look_groom` grows it (ADR-2671).
