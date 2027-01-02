@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""MIMIC reference-sheet likeness benchmark (ADR-2625, docs/MIMIC_ASSESSMENT.md).
+"""MIMIC reference-sheet likeness benchmark (ADR-2631, docs/MIMIC_ASSESSMENT.md).
 
 The reference sheet (reference_sheet.jpg, an illustrative "average Asian female" character sheet,
 not calibrated multi-view ground truth) is cut into fixed crops: the front portrait, the profile,
@@ -64,7 +64,7 @@ def crops(out):
     sx, sy = im.width / W0, im.height / H0
     for name, (x0, y0, x1, y1) in CROPS.items():
         c = im.crop((int(x0 * sx), int(y0 * sy), int(x1 * sx), int(y1 * sy)))
-        if c.width < 200:  # expression tiles: upsample so the detectors find the face
+        if c.width < 200 and not name.startswith("body_"):  # expression tiles: upsample so the detectors find the face
             c = c.resize((c.width * 3, c.height * 3), Image.LANCZOS)
         c.save(os.path.join(out, name + ".png"))
     return out

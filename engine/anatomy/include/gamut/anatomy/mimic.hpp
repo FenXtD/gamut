@@ -316,6 +316,11 @@ struct Params {
     // the Head joint by 1 + 0.15 x (0.85 .. 1.15 times), blended down the neck by the skin weights,
     // as stylised characters' heads are larger than life. The standing height grows with it.
     float head_size{0};
+    // ADR-2651: true when a pinned height_cm already includes head_size's crown rise (the feminine
+    // face character sets it, as its head size only restores the head height its shape takes away),
+    // so the body is scaled to leave room for the rise and stands exactly height_cm. Default false:
+    // an explicit head_size makes the body taller (ADR-0681).
+    bool head_size_in_height{false};
     // Child proportions (ADR-2490): 0 (the default) is an adult and changes nothing; 4 .. 18 (values
     // between 0 and 4 count as 4) builds a body of that age from the adult one. Stature, head height
     // and leg length follow paediatric references (CDC 2000 stature medians, Fredriks et al. 2005
@@ -1051,7 +1056,7 @@ enum class MirrorMode : std::uint8_t {
 
 // .gbody text, sharing the mannequin's "id value" lines: a "model mimic" line, then
 // "height", "identity.<name>", "proportion.<name>", "girth.<name>", "girth_side.<name>", "face.<name>", "face_side.<name>" (ADR-0723),
-// "brow.<name>" (non-default values only), "brow_side.<name>" (ADR-1365), "detail.<name>", "belly" (ADR-0650), "head_size" (ADR-0681), "asymmetry", "asymmetry_seed" and
+// "brow.<name>" (non-default values only), "brow_side.<name>" (ADR-1365), "detail.<name>", "belly" (ADR-0650), "head_size" (ADR-0681), "head_size_in_height" (0 or 1, ADR-2651), "asymmetry", "asymmetry_seed" and
 // "sculpt.<name> x y z", "sculpt_side.<name> x y z" (mm, ADR-1641), "residual.<position> x y z" (mm,
 // to 0.01 mm, ADR-2403) and "slider.<name>", with
 // '#' comments; zero values are omitted and floats round-trip exactly.

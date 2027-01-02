@@ -1,5 +1,5 @@
 // MIMIC wardrobe review (developer tool, not built by CMake; see README.md), ADR-1700.
-// mimic_wardrobe OUT_DIR [presets=a,b] [outfits=casual,winter] [poses=a_pose,squat] [drape=1] [dump=1]
+// mimic_wardrobe OUT_DIR [presets=a,b (or DESIGN.gbody files)] [outfits=casual,winter] [poses=a_pose,squat] [drape=1] [dump=1]
 //                [correct=0|1|2]  pose correctives: 0 none, 1 skin and garments (ADR-1701), 2 skin only
 // Dresses each preset body in each outfit, then for each pose skins the dressed body and counts the
 // garment vertices inside the skin (mimic::cloth_penetration). Prints one row per case and, with
@@ -10,6 +10,8 @@
 
 #include <cstdio>
 #include <algorithm>
+#include <fstream>
+#include <iterator>
 #include <cstdlib>
 #include <string_view>
 #include <string>
@@ -76,7 +78,14 @@ int main(int argc, char** argv) {
     std::printf("%-12s %-10s %-12s %8s %7s %6s %9s %8s\n", "preset", "outfit", "pose", "checked", "inside", "draped", "move_mm", "ms");
     for (const std::string& pr : presets) {
         mm::Design d;
-        if (pr != "mean") {
+        std::string name = pr;
+        if (pr.ends_with(".gbody")) { // a design file (ADR-2651): named after its file
+            std::ifstream in(pr);
+            if (!in) return std::fprintf(stderr, "cannot read %s\n", pr.c_str()), 2;
+            d = mm::parse_text(std::string{std::istreambuf_iterator<char>(in), {}}).design;
+            name = pr.substr(pr.find_last_of('/') + 1);
+            name.resize(name.size() - 6);
+        } else if (pr != "mean") {
             const mm::Preset* p = mm::find_preset(pr);
             if (!p) return std::fprintf(stderr, "unknown preset %s\n", pr.c_str()), 2;
             d = p->design;
@@ -117,9 +126,9 @@ int main(int argc, char** argv) {
                     }
                 }
                 const mm::ClothPenetration cp = mm::cloth_penetration(b, X);
-                std::printf("%-12s %-10s %-12s %8u %7u %6u %9.1f %8.0f\n", pr.c_str(), of.c_str(), po.c_str(), cp.checked, cp.inside, st.draped,
+                std::printf("%-12s %-10s %-12s %8u %7u %6u %9.1f %8.0f\n", name.c_str(), of.c_str(), po.c_str(), cp.checked, cp.inside, st.draped,
                             double(st.drape_max_mm), st.ms);
-                if (dump_on) dump(b, X, out + "/" + pr + "_" + of + "_" + po);
+                if (dump_on) dump(b, X, out + "/" + name + "_" + of + "_" + po);
             }
         }
     }

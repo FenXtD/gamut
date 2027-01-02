@@ -40,9 +40,15 @@ person. Measured proportions of that fit against the reference: eye opening 0.13
    with no visible upper-lid crease. The nose has a wide, round tip and visible nostrils; the
    reference nose is narrow. The lips are wide and flat. ADR-2631 adds identity-driven refinement;
    see the results table once it lands.
-2. Body proportions. `average_female` is much heavier than the reference (wider waist, thicker
-   arms and thighs) and has a larger head relative to the body. The reference is about 7.5 heads
-   tall, with long legs. There is no silhouette fit to the four body views yet.
+2. Body proportions. Since ADR-2651 `body_fit.py` compares orthographic silhouettes with the
+   sheet's front and side views, and its slider fit
+   (`designs/reference_fit_2027-01-02.gbody`) is within -1 to +5 % on leg widths, -5 to +3 % on
+   torso depth, -9 to 0 % on leg depth, and +4.4 % on shoulder width. The feminine face character
+   no longer shrinks the head (182 mm vertex to menton at -1, now 201 mm). Still wrong: the bust is
+   flatter than the sheet's, because no front torso width can be measured while the arms touch the
+   torso. The crown-to-neck height is 21 % below the sheet's, which includes her hair. The model's
+   relaxed arms hang further from the body. The back, three-quarter and profile views are not
+   fitted, and the ankles and feet are hidden by the sneakers on the sheet.
 3. Hair. Since ADR-2650 `hair=ponytail` takes `tie_height`, `tie_part` and `loose`, the tail
    stands off the skull, and `groom=tie_height:0.8,tie_part:1,loose:1,volume:0.5,wisp:0.6` gives
    a high, parted ponytail with face-framing locks. Still wrong: the hairline is hard, the cards
@@ -58,6 +64,13 @@ person. Measured proportions of that fit against the reference: eye opening 0.13
 
 Renders are dated and regenerated from the commands in the ADRs they cite; none is touched up by
 hand. The left column of each likeness image is the reference sheet.
+
+- 2027-01-02, ADR-2651: reference body views, the fitted design
+  (`designs/reference_fit_2027-01-02.gbody`: `photo_fit` face and `body_fit.py` body sliders) and
+  `average_female`, each in the `summer` outfit in the relaxed pose (untextured; the heads are bald
+  as the silhouettes are). The fitted camisole ripples over the flatter bust.
+
+  ![Body fit](images/mimic/likeness/body_fit_2027-01-02.jpg)
 
 - 2027-01-02, ADR-2650: reference front and profile, the ponytail before ADR-2650, and the tied
   groom `tie_height:0.8,tie_part:1,loose:1,volume:0.5,wisp:0.6`.
@@ -81,4 +94,10 @@ hand. The left column of each likeness image is the reference sheet.
 ```
 python3 tools/anatomy/benchmark/reference_sheet/likeness_bench.py score DESIGN.gbody --look build/mimic_look
 python3 tools/anatomy/benchmark/reference_sheet/likeness_bench.py optimise START.gbody BEST.gbody --gens 60
+# Body (ADR-2651): compile mimic_silhouette.cpp as its header says, then
+python3 tools/anatomy/benchmark/reference_sheet/body_fit.py compare DESIGN.gbody --server build/mimic_silhouette
+python3 tools/anatomy/benchmark/reference_sheet/body_fit.py fit START.gbody --server build/mimic_silhouette --iterations 20 --out BEST.gbody
+# Dressed review render of a design
+mimic_wardrobe OUT_DIR presets=DESIGN.gbody outfits=summer poses=relaxed dump=1
+python3 tools/anatomy/review/render.py '{"dir":"OUT_DIR","names":["DESIGN_summer_relaxed"],"out":"OUT.png","views":["front","side","three","back"],"W":260,"H":520}'
 ```

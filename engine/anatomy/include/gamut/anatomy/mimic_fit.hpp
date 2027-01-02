@@ -53,7 +53,7 @@ struct PhotoFitOptions {
     std::vector<std::string_view> channels;
     bool sliding_contour{true};     // face-oval points follow the silhouette after the first iteration
     // GNM head components (Params::gnm, ADR-1361) solved alongside, the first `gnm_components` of
-    // GNM's 113 scan-learned head components (ADR-2625). GNM spans face shapes MHR's 20 head
+    // GNM's 113 scan-learned head components (ADR-2631). GNM spans face shapes MHR's 20 head
     // components do not (narrow ovals, eyelid and lip forms); 0 keeps the ADR-0670 fit.
     int gnm_components{0};
     float gnm_prior{0.02f};         // per component (standard deviations), toward the start value

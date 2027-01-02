@@ -176,7 +176,10 @@ the lids still rest on it. The lid fold is one control (no separate crease heigh
 The `face_character` slider (-1 feminine .. +1 masculine) changes the face's sex
 characteristics on its own, independent of the body's Frame: head shape from MHR's identity space
 plus the eye, nose, jaw, chin, lip, cheekbone and brow-ridge face shapes and the brow groom. The
-female presets carry -0.5.
+female presets carry -0.5. MHR's head component 20, which carries most of the feminine look, is
+mostly a smaller head. The feminine side therefore also adds `head_size` (0.9 per unit) and sets
+`head_size_in_height`, so the head stays adult-sized: vertex to menton is 206 mm at 0 and 201 mm at
+-1 for 164 cm (it was 182 mm). The body still stands at its pinned height (ADR-2651).
 
 ### GNM head shape
 
@@ -971,7 +974,9 @@ Hair grows under `HairOptions::down`, which defaults to straight down. A body sh
 Head size (`Params::head_size`, -1..1, `.gbody` `head_size`) scales the head about the
 Head joint by 0.85 to 1.15 times, with its eyes, mouth, lashes, brows and expressions, blended down
 the neck by the skin weights; hair, beard and accessories are fitted after it. `Body::head_scale`
-records the factor. Stylised characters (+1) have larger heads than MHR's scans.
+records the factor. Stylised characters (+1) have larger heads than MHR's scans. The body grows
+taller by the crown's rise, unless `head_size_in_height` (`.gbody` `head_size_in_height 1`, set by
+the feminine face character) says a pinned `height` already includes it (ADR-2651).
 
 Cleavage (`detail.cleavage`, -1..1) moves each breast mound towards the midline and up, the
 shape a push-up top gives, or sets the mounds apart; the sternum does not move.

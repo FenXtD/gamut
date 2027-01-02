@@ -3621,6 +3621,46 @@ TEST_CASE("MIMIC: the face character slider makes a finer or broader face and le
     CHECK(pr->design.sliders.value[std::size_t(si)] < 0.0f);
 }
 
+TEST_CASE("MIMIC: the feminine face character keeps an adult head height and the pinned stature (ADR-2651)") {
+    mimic::prepare_sliders();
+    // Vertex (highest skin point) to menton: the pogonion is the most forward midline point 6 to 14 cm
+    // below the eyes, the menton the lowest midline point less than 2 cm behind it.
+    const auto head_height = [](const Body& b) {
+        const float ex = 0.5f * (b.joints[std::size_t(joint(b, "Eye.L"))].world_position.x +
+                                 b.joints[std::size_t(joint(b, "Eye.R"))].world_position.x);
+        const float ey = b.joints[std::size_t(joint(b, "Eye.L"))].world_position.y;
+        float top = -1e9f;
+        Vec3 pog{0, 0, -1e9f};
+        for (const Vec3& q : b.positions) {
+            top = std::max(top, q.y);
+            if (std::fabs(q.x - ex) < 0.005f && q.y < ey - 0.06f && q.y > ey - 0.14f && q.z > pog.z) pog = q;
+        }
+        float chin = 1e9f;
+        for (const Vec3& q : b.positions)
+            if (std::fabs(q.x - ex) < 0.006f && q.z > pog.z - 0.02f && q.y > ey - 0.17f && q.y < pog.y) chin = std::min(chin, q.y);
+        return top - chin;
+    };
+    mimic::Design mean, fem;
+    mean.raw.height_cm = fem.raw.height_cm = 164.0f;
+    fem.sliders.value[std::size_t(mimic::Slider::FaceCharacter)] = -1.0f;
+    const Body a = mimic::generate(mean.resolve()), b = mimic::generate(fem.resolve());
+    const float ha = head_height(a), hb = head_height(b);
+    MESSAGE("vertex-menton: mean " << ha * 1000 << " mm, face character -1 " << hb * 1000 << " mm");
+    // Before ADR-2651 the feminine end was 182 mm against 206 mm at the mean (-12 %).
+    CHECK(hb > 0.96f * ha);
+    CHECK(b.height_m * 100.0f == doctest::Approx(164.0f).epsilon(1e-4));
+    // The resolved parameters round-trip through .gbody text and stand just as tall.
+    mimic::Design resolved;
+    resolved.raw = fem.resolve();
+    const auto back = mimic::parse_text(mimic::write_text(resolved));
+    CHECK(back.design.raw.head_size_in_height);
+    CHECK(mimic::generate(back.design.resolve()).height_m == doctest::Approx(b.height_m).epsilon(1e-4));
+    // An explicit head size still makes the body taller (ADR-0681).
+    mimic::Params big = mean.resolve();
+    big.head_size = 0.5f;
+    CHECK(mimic::generate(big).height_m > a.height_m + 0.005f);
+}
+
 TEST_CASE("MIMIC groom (ADR-0640): frame brings the side hair forward round the face") {
     const Body base = mimic::generate();
     const HeadFrame F = head_frame(base);
@@ -4326,6 +4366,9 @@ TEST_CASE("MIMIC: hair grows under HairOptions::down, and Nova's hangs straight 
 
 TEST_CASE("MIMIC: head_size scales the head, its eyes and its expressions, and not the body (ADR-0681)") {
     mimic::Params p = mimic::find_preset("average_female")->design.resolve();
+    // The preset's face character carries a head size of its own (ADR-2651); start from none.
+    p.head_size = 0;
+    p.head_size_in_height = false;
     const Body a = mimic::generate(p);
     p.head_size = 1;
     const Body b = mimic::generate(p);

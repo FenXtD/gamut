@@ -664,6 +664,14 @@ Params from_sliders(const Sliders& sliders, const Params& base) {
         p.brows.thickness += 0.2f * fc;
         p.brows.arch -= 0.4f * fc;
         p.brows = p.brows.clamped();
+        // ADR-2651: component 20's feminine side is mostly a smaller head (vertex-menton 206 mm at
+        // the mean, 193 at -0.5, 182 at -1 for 164 cm), which put the female presets 3 sd below the
+        // adult female norm. Head size restores the height and keeps the finer shape; the body
+        // still stands at its pinned height (Params::head_size_in_height).
+        if (fc < 0.0f) {
+            p.head_size = std::clamp(p.head_size - 0.9f * fc, -1.0f, 1.0f);
+            p.head_size_in_height = true;
+        }
     }
 
     // Micro-detail (ADR-0646): frame sets the nipple-areola and navel form.

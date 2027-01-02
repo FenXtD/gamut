@@ -438,6 +438,7 @@ std::string write_text(const Design& d) {
         if (p.genitals.*gc.field != 0.0f) out += std::format("genitals.{} {}\n", gc.name, number(p.genitals.*gc.field));
     if (p.belly != 0.0f) out += "belly " + number(p.belly) + "\n";
     if (p.head_size != 0.0f) out += "head_size " + number(p.head_size) + "\n";
+    if (p.head_size_in_height) out += "head_size_in_height 1\n"; // ADR-2651
     if (p.age_years != 0.0f) out += "age_years " + number(p.age_years) + "\n"; // ADR-2490
     if (p.facs_source == FacsSource::Gnm) out += "facs_source gnm\n"; // ADR-1362
     if (p.asymmetry != 0.0f) out += "asymmetry " + number(p.asymmetry) + "\n";
@@ -576,6 +577,10 @@ TextResult parse_text(std::string_view text) {
         }
         if (key == "head_size") {
             set(r.design.raw.head_size, -1.0f, 1.0f);
+            continue;
+        }
+        if (key == "head_size_in_height") { // ADR-2651: 1 = the pinned height includes the head size
+            r.design.raw.head_size_in_height = v != 0.0f;
             continue;
         }
         if (key == "age_years") { // ADR-2490: 0 an adult, 4 .. 18 a child

@@ -4374,10 +4374,14 @@ static Body generate_skin_on(const Asset& A, const mimic::Params& params) {
         ymax = std::max(ymax, p.y);
     }
     const float natural = ymax - ymin;
-    const float target = params.height_cm > 0 && std::isfinite(params.height_cm)
-                             ? std::clamp(params.height_cm, 50.0f, 250.0f) * 0.01f
-                             : natural;
-    const float s = natural > 1e-6f ? target / natural : 1.0f;
+    const bool pinned = params.height_cm > 0 && std::isfinite(params.height_cm);
+    const float target = pinned ? std::clamp(params.height_cm, 50.0f, 250.0f) * 0.01f : natural;
+    // ADR-2651: head_size later lifts the crown (fully skinned to the head) by (k - 1) times its
+    // height above the Head joint; a pinned height that includes it leaves that room now.
+    float rise = 0.0f;
+    if (pinned && params.head_size_in_height && std::isfinite(params.head_size) && params.head_size != 0.0f)
+        rise = 0.15f * std::clamp(params.head_size, -1.0f, 1.0f) * (ymax - J[std::size_t(layout_index("Head"))].y);
+    const float s = natural + rise > 1e-6f ? target / (natural + rise) : 1.0f;
     // ADR-2403: the per-vertex residual, in mm of the finished body (so after the height scale).
     if (!params.residual.empty() && params.residual.size() == A.np && s > 0.0f) {
         const float k = 0.001f / s;
@@ -4521,7 +4525,7 @@ static Body generate_skin_on(const Asset& A, const mimic::Params& params) {
             if (const std::uint32_t gi = A.gen_of[A.map[v]]; gi != ~0u) body.genitals.su[v] = A.gen_su[gi];
     }
     body.nipples.across *= s, body.nipples.up *= s, body.nipples.nipple *= s;
-    body.height_m = target;
+    body.height_m = target - s * rise; // apply_head_size adds the rise back
     body.params.height_cm = target * 100.0f;
     body.stats.vertices = A.nr;
     body.stats.milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
