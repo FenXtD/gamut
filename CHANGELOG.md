@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- MIMIC strand hair: locks grow as flat ribbons, bare scalp between them is filled, guides are lifted off the skin and the saved bald model keeps the baked scalp tone, so a strand ponytail covers the head like the card one (ADR-2660).
 - Hair panel: its sliders take their labels, ranges and tooltips from the `Groom` schema, as the Inspector does, and it gains Scene wind, the Solver choice, Face forward and a Guide cache section (ADR-2628).
 - Character studio: the Hair card's Cards/Strands choice saves the hairstyle as simulated strand hair (`assets/hair/<name>.vgroom`) on a bald model, and Save & Place attaches it as a Groom; `groom::mimic_look_groom` and `Editor::attach_groom_file` (ADR-2629).
 - MIMIC: the nose is registered onto GNM's mean nose (similarity then non-rigid ICP, 0.047 mm mean residual, no new folds), replacing ADR-1923's modelled alar groove; `mimic::nose_report()` reports the fit. Fitting MIMIC's head spaces to a GNM head improves from 2.96 to 1.40 mm RMS (ADR-2635).

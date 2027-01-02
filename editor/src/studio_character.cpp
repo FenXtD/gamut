@@ -1748,8 +1748,9 @@ void Editor::draw_character_creator() {
         // ADR-2629: strand hair saves a bald model and the hairstyle as a groom file grown on it.
         const bool strands = is_mimic && s.strand_hair && s.look.hair_style != mimic::HairStyle::None;
         std::string groom_path;
+        std::optional<anatomy::Body> strand_body; // the bald model, baked with the hair's scalp tone
         if (strands) {
-            auto grown = groom::mimic_look_groom(s.design, s.look, safe_name(s.name));
+            auto grown = groom::mimic_look_groom(s.design, s.look, safe_name(s.name), {}, true);
             if (!grown) {
                 notify("Strand hair: " + grown.error().message, true);
                 return;
@@ -1760,10 +1761,9 @@ void Editor::draw_character_creator() {
                 notify("Strand hair: " + st.error().message, true);
                 return;
             }
+            strand_body = std::move(grown.value().body);
         }
-        mimic::Look saved_look = s.look;
-        if (strands) saved_look.hair_style = mimic::HairStyle::None;
-        anatomy::Body body = is_mimic ? mimic::generate(s.design, saved_look, true) : anatomy::generate(p);
+        anatomy::Body body = strand_body ? std::move(*strand_body) : is_mimic ? mimic::generate(s.design, s.look, true) : anatomy::generate(p);
         if (is_mimic && s.lods) {
             // Keep the near levels within their error in every expression, as `gamut body --lods` does
             // (ADR-0745, ADR-1369).

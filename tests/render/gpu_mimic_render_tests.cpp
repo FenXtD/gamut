@@ -10,7 +10,10 @@
 #include "gamut/animation/animation.hpp"
 #include "gamut/assets/database.hpp"
 #include "gamut/assets/instantiate.hpp"
+#include "gamut/core/json.hpp"
 #include "gamut/groom/component.hpp"
+#include "gamut/groom/groom.hpp"
+#include "gamut/groom/mimic.hpp"
 #include "gamut/runtime/scene_rendering.hpp"
 
 #include <chrono>
@@ -19,6 +22,7 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <iterator>
 
 using namespace gamut;
 using gamut::test::gpu;
@@ -240,6 +244,130 @@ TEST_CASE("gpu mimic: a strand groom grows and renders on a MIMIC head") {
                         es.groom_strands, es.grooms));
     CHECK(es.grooms == 1);
     CHECK(es.groom_strands > 1000);
+    std::error_code ec;
+    std::filesystem::remove_all(project, ec);
+}
+
+// The reference sheet's ponytail as strand hair (ADR-2660): the replica face design
+// (tools/anatomy/fit/replica_face.gbody) wearing the high, parted ponytail with loose
+// face-framing locks of docs/images/mimic/likeness/tied_hair_before_after.jpg, grown as a strand
+// groom by groom::mimic_look_groom (the Character studio's Strands path, ADR-2629), saved as a
+// .vgroom and drawn by a Groom on the bald model's skinned mesh, as Save & Place does. Front,
+// profile and three-quarter-back frames go to test_output/mimic_ponytail_*.png for
+// docs/images/hair/. GAMUT_MIMIC_RENDER_SIZE sets the size (384 on CI).
+TEST_CASE("gpu mimic: the reference-sheet ponytail grows as strand hair on the MIMIC head (ADR-2660)") {
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    auto& ctx = *gpu().ctx;
+    auto& dev = ctx.device();
+    namespace mimic = anatomy::mimic;
+    groom::register_components();
+    const std::uint32_t W = env_size("GAMUT_MIMIC_RENDER_SIZE", 384), H = W;
+    std::string text;
+    {
+        std::ifstream f(fs::Path(GAMUT_SOURCE_DIR) / "tools/anatomy/fit/replica_face.gbody");
+        REQUIRE(f);
+        text.assign(std::istreambuf_iterator<char>(f), {});
+    }
+    const mimic::Design design = mimic::parse_text(text).design;
+    mimic::Look look = mimic::parse_look(text).look;
+    look.accessories = {};
+    look.texture_size = env_size("GAMUT_MIMIC_TEXTURE_SIZE", 512);
+    look.hair_style = mimic::HairStyle::Ponytail;
+    look.hair = {};
+    look.hair.tie_height = 0.8f, look.hair.tie_part = 1.0f, look.hair.loose = 1.0f, look.hair.volume = 0.5f;
+    look.hair.part = 0.0f, look.hair.clump = 0.6f, look.hair.frizz = 0.15f;
+
+    auto grown = groom::mimic_look_groom(design, look, "ponytail", {}, true);
+    REQUIRE(grown.ok());
+    const anatomy::Body& body = grown.value().body;
+    const auto glb = anatomy::write_glb(body, "Mimic", {}, {look.flat_color[0], look.flat_color[1], look.flat_color[2]}, true, "apose");
+    const fs::Path project = std::filesystem::temp_directory_path() / ("gamut_mimic_" + Uuid::generate().to_string().substr(0, 8));
+    std::filesystem::create_directories(project / "assets" / "models");
+    std::filesystem::create_directories(project / "assets" / "hair");
+    {
+        std::ofstream f(project / "assets" / "models" / "mimic.glb", std::ios::binary);
+        f.write(reinterpret_cast<const char*>(glb.data()), std::streamsize(glb.size()));
+        std::ofstream g(project / "assets" / "hair" / "ponytail.vgroom");
+        g << json::stringify(groom::to_json(grown.value().groom));
+    }
+    auto db = assets::AssetDatabase::open(project);
+    REQUIRE(db.ok());
+    const assets::AssetRecord* rec = (*db)->find_path("models/mimic.glb");
+    REQUIRE(rec);
+    auto model = (*db)->load_model(rec->uuid);
+    REQUIRE(model.ok());
+    runtime::GpuAssetCache cache(ctx, db->get());
+    auto sr = render::SceneRenderer::create(ctx);
+    REQUIRE(sr.ok());
+    render::RenderSettings rs = render::RenderSettings::preset(render::QualityTier::High);
+    rs.taa = true;
+    rs.auto_exposure = false;
+    rs.bloom = false;
+    sr.value()->set_settings(rs);
+
+    scene::Scene s;
+    (void)assets::instantiate_model(s, rec->uuid, *model, "Mimic");
+    bool placed = false;
+    s.world().each<animation::SkinnedMeshComponent>([&](scene::Entity e, const animation::SkinnedMeshComponent&) {
+        if (placed || !s.world().get<scene::MeshRendererComponent>(e)) return;
+        auto& g = s.world().add<groom::GroomComponent>(e);
+        g.surface = groom::GroomSurface::Mesh;
+        g.asset = "hair/ponytail.vgroom";
+        g.simulate = false;
+        g.quality = static_cast<float>(W) / 384.0f * 2.0f;
+        placed = true;
+    });
+    REQUIRE(placed);
+    const auto light = [&](const char* name, float yaw, float pitch, math::Color color, float intensity, bool shadows) {
+        const scene::Entity e = s.create(name);
+        s.world().get<scene::Transform>(e)->rotation =
+            math::Quat::axis_angle({0, 1, 0}, math::radians(yaw)) * math::Quat::axis_angle({1, 0, 0}, math::radians(pitch));
+        auto& l = s.world().add<scene::LightComponent>(e);
+        l.color = color;
+        l.intensity = intensity;
+        l.shadows = shadows;
+    };
+    // The reference sheet's soft studio: a broad key from the front-left, a fill, a rim from behind.
+    light("Key", 25.0f, -30.0f, {1.0f, 0.96f, 0.9f, 1}, 3.2f, true);
+    light("Fill", -55.0f, -10.0f, {0.85f, 0.9f, 1.0f, 1}, 0.9f, false);
+    light("Rim", 180.0f, -20.0f, {0.9f, 0.93f, 1.0f, 1}, 1.6f, false);
+    s.update_transforms();
+
+    const float eye_y = body.height_m * 0.935f;
+    struct View {
+        const char* name;
+        math::Vec3 target, dir;
+        float distance;
+    };
+    const View views[] = {
+        {"mimic_ponytail_front", {0, eye_y - 0.03f, 0.02f}, {0, 0.02f, 1}, 0.78f},
+        {"mimic_ponytail_side", {0, eye_y - 0.04f, -0.03f}, {-1, 0.02f, 0}, 0.85f},
+        {"mimic_ponytail_back", {0, eye_y - 0.06f, -0.03f}, math::normalize(math::Vec3{-0.6f, 0.1f, -1.0f}), 0.9f},
+    };
+    runtime::ExtractStats es;
+    for (const View& v : views) {
+        sr.value()->reset_history();
+        render::Camera3D cam = render::Camera3D::look_at(v.target + math::normalize(v.dir) * v.distance, v.target);
+        cam.fov_y = math::radians(30.0f);
+        cam.z_near = 0.02f;
+        runtime::SceneViewSettings view;
+        view.environment.draw_sky = false;
+        view.environment.ambient_intensity = 0.35f;
+        view.environment.clear_color = {0.045f, 0.045f, 0.055f, 1};
+        auto rt = test::make_target(W, H);
+        for (int frame = 0; frame < 24; ++frame) {
+            es = runtime::extract_scene(s, cache, **sr, view, &cam);
+            auto cmd = dev.begin_commands();
+            REQUIRE(sr.value()->render(cmd, rt, W, H, rhi::Format::RGBA8_UNORM).ok());
+            cmd.submit_and_wait();
+        }
+        const std::vector<std::uint8_t> px = dev.read_texture(rt).value();
+        dev.destroy(rt);
+        test::save_output(v.name, W, H, px);
+        MESSAGE(std::format("{}: {}x{}, hash {:016x}, {} strands", v.name, W, H, fnv1a(px), es.groom_strands));
+    }
+    CHECK(es.grooms == 1);
+    CHECK(es.groom_strands > 5000);
     std::error_code ec;
     std::filesystem::remove_all(project, ec);
 }

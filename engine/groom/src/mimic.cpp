@@ -3,6 +3,7 @@
 
 #include "gamut/groom/behaviour.hpp"
 #include "gamut/groom/curves.hpp"
+#include "gamut/groom/field.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -114,8 +115,38 @@ Result<MimicGroom> mimic_groom(const anatomy::Body& body, const anatomy::mimic::
         st.length = std::max(longest, 0.01f);
         apply_curl(st, CurlType::VI);
     }
-    auto layer = layer_from_curves(sel.value().surface, CurveSet{locks.points, locks.first, locks.normals, locks.width}, st,
-                                   o.seed, "scalp");
+    // ADR-2660: the lock spines were collided for cards, whose width stands them off the head; a
+    // fifth of them dip a few millimetres under the skin between root and tie, and strands spread
+    // on them disappear into the scalp (bare temples and sides). Lift every spine point but the root
+    // to at least kClearance over the head skin, along the field's gradient.
+    {
+        FieldSettings fs;
+        fs.resolution = 112; // about 2.5 mm cells over a head and its hair's reach
+        const DistanceField field = build_distance_field(sel.value().surface, fs);
+        constexpr float kClearance = 0.0015f;
+        if (!field.empty())
+            for (std::size_t c = 0; c < locks.locks(); ++c)
+                for (std::uint32_t k = locks.first[c] + 1; k < locks.first[c + 1]; ++k) {
+                    Vec3& p = locks.points[k];
+                    for (int it = 0; it < 3; ++it) {
+                        Vec3 grad;
+                        const float d = field.sample(p, &grad);
+                        if (d >= kClearance || math::length(grad) < 1e-6f) break;
+                        p = p + math::normalize(grad) * (kClearance - d);
+                    }
+                }
+    }
+    // ADR-2660: strands also root over the scalp mask the lock discs miss (hairline, temples, nape).
+    Surface& grow_on = sel.value().surface;
+    grow_on.mask.assign(grow_on.positions.size(), 0.0f);
+    for (std::size_t v = 0; v < grow_on.mask.size() && v < sel.value().source_vertices.size(); ++v) {
+        const std::uint32_t src = sel.value().source_vertices[v];
+        grow_on.mask[v] = src < mask.size() ? mask[src] : 0.0f;
+    }
+    CurveSet curves{locks.points, locks.first, locks.normals, locks.width};
+    curves.fill = true;
+    auto layer = layer_from_curves(grow_on, curves, st, o.seed, "scalp");
+    grow_on.mask.clear(); // the binding surface grows nothing itself
     if (!layer) return layer.error();
     MimicGroom out;
     out.groom.name = "mimic_hair";
@@ -127,7 +158,7 @@ Result<MimicGroom> mimic_groom(const anatomy::Body& body, const anatomy::mimic::
 }
 
 Result<MimicLookGroom> mimic_look_groom(const anatomy::mimic::Design& design, const anatomy::mimic::Look& look, std::string_view name,
-                                        const MimicGroomOptions& options) {
+                                        const MimicGroomOptions& options, bool textures) {
     namespace mimic = anatomy::mimic;
     if (look.hair_style == mimic::HairStyle::None)
         return make_error(ErrorCode::InvalidArgument, "the look has no hairstyle to grow as strands");
@@ -143,6 +174,36 @@ Result<MimicLookGroom> mimic_look_groom(const anatomy::mimic::Design& design, co
     out.groom = std::move(grown.value().groom);
     out.groom.name = name.empty() ? std::string("hair") : std::string(name);
     out.locks = grown.value().locks;
+    if (textures && look.texture_size > 0) {
+        // The same design and template: the haired body's skin UVs are the bald one's, so its
+        // baked maps (scalp tone included) move over part by part.
+        const anatomy::Body haired = mimic::generate(design, look, true);
+        out.body.textures.clear();
+        std::vector<int> remap(haired.textures.size(), -1);
+        const auto take = [&](int t) {
+            if (t < 0 || std::size_t(t) >= haired.textures.size()) return -1;
+            if (remap[std::size_t(t)] < 0) {
+                remap[std::size_t(t)] = int(out.body.textures.size());
+                out.body.textures.push_back(haired.textures[std::size_t(t)]);
+            }
+            return remap[std::size_t(t)];
+        };
+        for (anatomy::BodyPart& part : out.body.parts)
+            for (const anatomy::BodyPart& from : haired.parts)
+                if (from.name == part.name) {
+                    part.base_color = from.base_color, part.roughness = from.roughness, part.metallic = from.metallic;
+                    part.base_color_texture = take(from.base_color_texture);
+                    part.normal_texture = take(from.normal_texture);
+                    part.orm_texture = take(from.orm_texture);
+                    part.alpha_cutoff = from.alpha_cutoff;
+                    break;
+                }
+        out.body.wrinkles = {};
+        if (haired.wrinkles.ok()) {
+            for (int k = 0; k < 3; ++k) out.body.wrinkles.normal[k] = take(haired.wrinkles.normal[k]), out.body.wrinkles.color[k] = take(haired.wrinkles.color[k]);
+            for (std::size_t k = 0; k < out.body.wrinkles.mask.size(); ++k) out.body.wrinkles.mask[k] = take(haired.wrinkles.mask[k]);
+        }
+    }
     return out;
 }
 

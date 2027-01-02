@@ -30,6 +30,11 @@ struct CurveSet {
     // Optional per-curve leader (ADR-1117): the index of the curve this one rides, or kNoLeader;
     // sets Guide::leader. A leader must not follow another curve.
     std::span<const std::uint32_t> leaders;
+    // ADR-2660: with widths, also root strands over the surface's mask wherever no lock's disc
+    // reaches (a groom's hairline, temples and nape, which card locks cover by their width but
+    // whose roots sit further in), each following its nearest lock. The fill has the locks'
+    // average density. Off: only the lock discs grow strands.
+    bool fill{false};
 };
 
 // Builds the guides from `curves` on `surface` (roots are snapped onto their nearest triangle;

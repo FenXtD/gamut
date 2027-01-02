@@ -45,8 +45,13 @@ struct MimicLookGroom {
     anatomy::Body body;     // the bald body the groom was grown on (save this model with it)
     std::size_t locks{0};
 };
+// `textures` (ADR-2660) also bakes the body's materials at look.texture_size with the hairstyle,
+// so the scalp under the strands takes the hair-tinted tone and the painted hairline hairs the
+// card hair gets (ADR-0622, ADR-1515), then drops the card parts: the returned body is ready to
+// save. Without it the body has flat colours (fast, for tests and previews).
 [[nodiscard]] Result<MimicLookGroom> mimic_look_groom(const anatomy::mimic::Design& design, const anatomy::mimic::Look& look,
-                                                      std::string_view name = "hair", const MimicGroomOptions& options = {});
+                                                      std::string_view name = "hair", const MimicGroomOptions& options = {},
+                                                      bool textures = false);
 // The groom style mimic_groom uses for a hairstyle (lengths and segments set by the locks).
 [[nodiscard]] Style mimic_hair_style(const anatomy::mimic::HairOptions& hair, float mm_per_head_mm);
 

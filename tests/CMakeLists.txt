@@ -888,7 +888,7 @@ gamut_add_test(gamut_human_tests
 target_compile_definitions(gamut_human_tests PRIVATE GAMUT_MAKEHUMAN_DIR="${PROJECT_SOURCE_DIR}/third_party/makehuman")
 
 gamut_add_test(gamut_groom_tests
-    SOURCES groom/groom_tests.cpp groom/groom_sim_tests.cpp groom/groom_binding_tests.cpp groom/groom_component_tests.cpp groom/groom_field_tests.cpp groom/groom_fibre_bsdf_tests.cpp groom/groom_edit_tests.cpp groom/groom_behaviour_tests.cpp groom/groom_curves_tests.cpp groom/groom_flyaway_tests.cpp groom/groom_structure_tests.cpp groom/groom_mimic_structure_tests.cpp groom/groom_mimic_tests.cpp groom/groom_mimic_body_tests.cpp groom/groom_rod_tests.cpp groom/groom_card_tests.cpp groom/groom_rig_tests.cpp groom/groom_alembic_tests.cpp groom/groom_authored_tests.cpp groom/groom_fit_tests.cpp groom/groom_raster_tests.cpp
+    SOURCES groom/groom_tests.cpp groom/groom_sim_tests.cpp groom/groom_binding_tests.cpp groom/groom_component_tests.cpp groom/groom_field_tests.cpp groom/groom_fibre_bsdf_tests.cpp groom/groom_edit_tests.cpp groom/groom_behaviour_tests.cpp groom/groom_curves_tests.cpp groom/groom_flyaway_tests.cpp groom/groom_structure_tests.cpp groom/groom_mimic_structure_tests.cpp groom/groom_mimic_tests.cpp groom/groom_mimic_review_tests.cpp groom/groom_mimic_body_tests.cpp groom/groom_rod_tests.cpp groom/groom_card_tests.cpp groom/groom_rig_tests.cpp groom/groom_alembic_tests.cpp groom/groom_authored_tests.cpp groom/groom_fit_tests.cpp groom/groom_raster_tests.cpp
     DEPS GAMUT::Groom GAMUT::Anatomy GAMUT::Scene GAMUT::Core
     NO_TEST)
 target_compile_definitions(gamut_groom_tests PRIVATE GAMUT_SOURCE_DIR="${PROJECT_SOURCE_DIR}") # Alembic fixtures (ADR-1935)
