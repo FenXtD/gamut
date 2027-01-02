@@ -89,6 +89,20 @@ std::vector<NodeDesc> build_library() {
     // Combine and modify.
     node("pcg.merge", "Combine", "Merge", {pin("a", T::Points), pin("b", T::Points)}, {points()},
          "The points of a followed by the points of b.");
+    // ADR-2692.
+    node("pcg.copy_points", "Combine", "Copy Points",
+         {pin("points", T::Points), pin("source", T::Points), pin("rotate", T::Bool, Value(true)),
+          pin("scale", T::Bool, Value(true)), pin("attributes", T::String, Value(std::string("source")))},
+         {points()},
+         "Stamps every source point onto every point, as if the source points were a small pattern built around the "
+         "origin: "
+         "each copy is moved to the point and, when rotate and scale are on, turned and scaled with it. Builds "
+         "clusters (three "
+         "rocks around each scatter point), rows of posts at each spline point or props around each building. A copy "
+         "keeps "
+         "the source point's asset, or takes the point's when it has none; densities multiply; seeds are mixed from "
+         "both, so "
+         "copies differ. attributes: source or points (which side's attribute values the copies keep).");
     node("pcg.transform", "Modify", "Transform",
          {points(), pin("offset", T::Vector, vec(0, 0, 0)), pin("yaw_min", T::Number, Value(0.0)), pin("yaw_max", T::Number, Value(360.0)),
           pin("scale_min", T::Number, Value(1.0)), pin("scale_max", T::Number, Value(1.0)),
@@ -474,6 +488,9 @@ private:
                 if (target != "scale" && target != "yaw" && target != "density") error(n.id, "target", "target must be scale, yaw or density");
                 if (number(n, "in_min") == number(n, "in_max")) error(n.id, "in_max", "in_min and in_max must differ");
             }
+        } else if (t == "pcg.copy_points") {
+            const std::string side = literal(n, "attributes").as_string_or("");
+            if (side != "source" && side != "points") error(n.id, "attributes", "attributes must be source or points");
         } else if (t == "pcg.transform") {
             if (number(n, "scale_min") < 0.0f || number(n, "scale_max") < 0.0f) error(n.id, "scale_min", "scales must not be negative");
         }
@@ -719,6 +736,7 @@ private:
             return {std::move(a)};
         }
         if (t == "pcg.transform") return {transform(n)};
+        if (t == "pcg.copy_points") return {copy_points(n)};
         if (t == "pcg.spline_sample") return {spline_points(n)};
         if (t == "pcg.spline_distance") {
             const ProceduralSpline* sp = spline(n);
@@ -970,6 +988,59 @@ private:
         Points out;
         for (ProceduralPoint& p : in)
             if (!hash.any_within(p.position, positions)) out.push_back(p);
+        return out;
+    }
+
+    // Copy Points (ADR-2692): every source point, in each target point's frame. The frame is the
+    // spawner's (ADR-2502): +Y turned to `up`, then `yaw` about it. A copy's up is the source up in
+    // that frame and its yaw the sum of both yaws, which is exact when the target stands upright.
+    Points copy_points(const GraphNode& n) {
+        Points targets = input(n, "points");
+        Points source = input(n, "source");
+        const double total = static_cast<double>(targets.size()) * static_cast<double>(source.size());
+        if (total > static_cast<double>(kMaxProceduralPoints)) {
+            error(n.id, {},
+                  std::format("Copy Points would make {} points; the limit is {}", total, kMaxProceduralPoints));
+            return {};
+        }
+        const bool rotate = literal(n, "rotate").as_bool(true), scale = literal(n, "scale").as_bool(true);
+        const bool source_attributes = literal(n, "attributes").as_string_or("source") != "points";
+        Points out;
+        out.reserve(static_cast<std::size_t>(total));
+        for (const ProceduralPoint& t : targets) {
+            math::Quat frame{};
+            if (rotate) {
+                const math::Quat turn = math::Quat::axis_angle({0.0f, 1.0f, 0.0f}, t.yaw);
+                const float len = math::length(t.up);
+                math::Quat tilt{};
+                if (len > 1e-6f && std::isfinite(len)) {
+                    const Vec3 u = t.up / len;
+                    if (u.y < -0.9999f)
+                        tilt = math::Quat::axis_angle({1.0f, 0.0f, 0.0f}, math::kPi);
+                    else {
+                        const Vec3 c = math::cross({0.0f, 1.0f, 0.0f}, u);
+                        tilt = math::normalize(math::Quat{c.x, c.y, c.z, 1.0f + u.y});
+                    }
+                }
+                frame = math::normalize(tilt * turn);
+            }
+            const float k = scale ? t.scale : 1.0f;
+            for (const ProceduralPoint& p : source) {
+                ProceduralPoint q = p;
+                q.position = t.position + frame.rotate(p.position * k);
+                if (rotate) {
+                    q.up = math::normalize(frame.rotate(p.up));
+                    q.normal = math::normalize(frame.rotate(p.normal));
+                    q.yaw = p.yaw + t.yaw;
+                }
+                q.scale = p.scale * k;
+                q.density = p.density * t.density;
+                q.seed = mix(t.seed, p.seed);
+                if (q.asset == 0) q.asset = t.asset;
+                if (!source_attributes) q.attributes = t.attributes;
+                out.push_back(q);
+            }
+        }
         return out;
     }
 

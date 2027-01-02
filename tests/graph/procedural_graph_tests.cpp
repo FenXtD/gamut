@@ -1063,3 +1063,80 @@ TEST_CASE("pcg: Inside Volume splits points in 3D, and volume nodes diagnose nam
     r = graph::evaluate_procedural_graph(h, ctx);
     CHECK_FALSE(r.ok());
 }
+
+TEST_CASE("pcg: Copy Points stamps a pattern onto every point, turned and scaled with it (ADR-2692)") {
+    ScriptGraph g;
+    g.domain = GraphDomain::Procedural;
+    const std::uint32_t targets = g.add_node("pcg.grid");
+    g.node(targets)->inputs.set("count_x", Value(2.0));
+    g.node(targets)->inputs.set("count_z", Value(1.0));
+    g.node(targets)->inputs.set("spacing", Value(10.0));
+    const std::uint32_t turn = g.add_node("pcg.transform");
+    g.node(turn)->inputs.set("yaw_min", Value(90.0));
+    g.node(turn)->inputs.set("yaw_max", Value(90.0));
+    g.node(turn)->inputs.set("scale_min", Value(2.0));
+    g.node(turn)->inputs.set("scale_max", Value(2.0));
+    const std::uint32_t tag = g.add_node("pcg.set_attribute");
+    g.node(tag)->inputs.set("name", Value("side"));
+    g.node(tag)->inputs.set("source", Value("constant"));
+    g.node(tag)->inputs.set("value", Value(7.0));
+    const std::uint32_t pattern = g.add_node("pcg.grid");
+    g.node(pattern)->inputs.set("count_x", Value(2.0));
+    g.node(pattern)->inputs.set("count_z", Value(1.0));
+    g.node(pattern)->inputs.set("spacing", Value(1.0));
+    const std::uint32_t rock = g.add_node("pcg.asset");
+    g.node(rock)->inputs.set("asset", Value("prefabs/rock.vprefab"));
+    const std::uint32_t copy = g.add_node("pcg.copy_points");
+    const std::uint32_t out = g.add_node(std::string(graph::kProceduralOutputNode));
+    REQUIRE(g.connect(targets, "points", turn, "points"));
+    REQUIRE(g.connect(turn, "points", tag, "points"));
+    REQUIRE(g.connect(tag, "points", copy, "points"));
+    REQUIRE(g.connect(pattern, "points", rock, "points"));
+    REQUIRE(g.connect(rock, "points", copy, "source"));
+    REQUIRE(g.connect(copy, "points", out, "points"));
+    auto r = graph::evaluate_procedural_graph(g);
+    REQUIRE_MESSAGE(r.ok(), r.error_text());
+    REQUIRE(r.points.size() == 4);
+    std::vector<std::uint32_t> seeds;
+    for (std::size_t i = 0; i < 4; ++i) {
+        const ProceduralPoint& p = r.points[i];
+        const float tx = i < 2 ? -5.0f : 5.0f; // target-major order
+        // The pattern's (+-0.5, 0, 0) doubled and turned 90 degrees about +Y lands on the Z axis.
+        CHECK(p.position.x == doctest::Approx(tx).epsilon(1e-4));
+        CHECK(std::abs(p.position.z) == doctest::Approx(1.0f).epsilon(1e-4));
+        CHECK(p.yaw == doctest::Approx(math::radians(90.0f)));
+        CHECK(p.scale == doctest::Approx(2.0f));
+        CHECK(r.asset_of(p) == "prefabs/rock.vprefab");
+        CHECK(r.attribute(p, "side") == 0.0f); // the source's values by default
+        seeds.push_back(p.seed);
+    }
+    CHECK(r.points[0].position.z == doctest::Approx(-r.points[1].position.z));
+    std::sort(seeds.begin(), seeds.end());
+    CHECK(std::adjacent_find(seeds.begin(), seeds.end()) == seeds.end());
+    // Same graph, same copies.
+    const auto again = graph::evaluate_procedural_graph(g);
+    REQUIRE(again.ok());
+    CHECK(again.points[3].seed == r.points[3].seed);
+
+    // Without rotate and scale the pattern is only moved; attributes = points keeps the targets' values.
+    g.node(copy)->inputs.set("rotate", Value(false));
+    g.node(copy)->inputs.set("scale", Value(false));
+    g.node(copy)->inputs.set("attributes", Value("points"));
+    r = graph::evaluate_procedural_graph(g);
+    REQUIRE_MESSAGE(r.ok(), r.error_text());
+    CHECK(r.points[0].position.x == doctest::Approx(-5.5f));
+    CHECK(r.points[0].position.z == doctest::Approx(0.0f));
+    CHECK(r.points[0].scale == doctest::Approx(1.0f));
+    CHECK(r.points[0].yaw == doctest::Approx(0.0f));
+    CHECK(r.attribute(r.points[0], "side") == 7.0f);
+
+    g.node(copy)->inputs.set("attributes", Value("both"));
+    CHECK_FALSE(graph::evaluate_procedural_graph(g).ok());
+    g.node(copy)->inputs.set("attributes", Value("source"));
+    // The product of both sides is limited like every node's output.
+    g.node(targets)->inputs.set("count_x", Value(1000.0));
+    g.node(targets)->inputs.set("count_z", Value(600.0));
+    const auto big = graph::evaluate_procedural_graph(g);
+    CHECK_FALSE(big.ok());
+    CHECK(big.error_text().find("Copy Points would make 1200000 points") != std::string::npos);
+}
