@@ -774,6 +774,7 @@ gamut_add_test(gamut_physics_tests
 gamut_add_test(gamut_tilemap_tests
     SOURCES
         tilemap/tilemap_tests.cpp
+        tilemap/tiled_tests.cpp
     DEPS GAMUT::Tilemap GAMUT::Physics GAMUT::Core
     LABELS tilemap)
 

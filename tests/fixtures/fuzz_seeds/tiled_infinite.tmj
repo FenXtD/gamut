@@ -1,0 +1,91 @@
+{
+ "type": "map",
+ "orientation": "orthogonal",
+ "tilewidth": 16,
+ "tileheight": 16,
+ "infinite": true,
+ "width": 0,
+ "height": 0,
+ "tilesets": [
+  {
+   "firstgid": 1,
+   "name": "dungeon",
+   "image": "dungeon_tiles.png",
+   "imagewidth": 64,
+   "imageheight": 32,
+   "tilewidth": 16,
+   "tileheight": 16,
+   "columns": 4,
+   "tilecount": 8,
+   "margin": 0,
+   "spacing": 0,
+   "properties": [
+    {
+     "name": "collision",
+     "type": "string",
+     "value": "none"
+    }
+   ],
+   "tiles": [
+    {
+     "id": 0,
+     "properties": [
+      {
+       "name": "collision",
+       "type": "string",
+       "value": "solid"
+      }
+     ]
+    },
+    {
+     "id": 5,
+     "properties": [
+      {
+       "name": "collision",
+       "type": "string",
+       "value": "one_way"
+      }
+     ]
+    },
+    {
+     "id": 6,
+     "animation": [
+      {
+       "tileid": 6,
+       "duration": 200
+      },
+      {
+       "tileid": 7,
+       "duration": 200
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "layers": [
+  {
+   "type": "tilelayer",
+   "name": "World",
+   "encoding": "base64",
+   "startx": -16,
+   "starty": 0,
+   "chunks": [
+    {
+     "x": -16,
+     "y": 0,
+     "width": 4,
+     "height": 3,
+     "data": "AQAAAAEAAAABAAAAAQAAAAIAAAADAACABAAAoAIAAAABAAAABgAAAAYAAAABAAAA"
+    },
+    {
+     "x": 0,
+     "y": -16,
+     "width": 4,
+     "height": 3,
+     "data": "AAAAAAcAAAAAAAAAAAAAAAAAAAAAAAAACAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    }
+   ]
+  }
+ ]
+}

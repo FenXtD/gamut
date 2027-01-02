@@ -46,6 +46,7 @@
 #include "gamut/scene/scene.hpp"
 #include "gamut/sequencer/sequencer.hpp"
 #include "gamut/terrain/terrain.hpp"
+#include "gamut/tilemap/tiled.hpp"
 #include "gamut/tilemap/tilemap.hpp"
 
 #include <doctest.h>
@@ -493,6 +494,21 @@ TEST_CASE("fuzz: materials, tilesets and sprite sheets") {
     };
     fuzz_json("tileset", tilesets, tileset);
     fuzz_bytes("tileset", texts(tilesets), via_text(tileset));
+
+    // Tiled maps (ADR-2689): every accepted map must also write its tile sets back out.
+    const std::vector<json::Value> tiled = {load_json_file("tests/fixtures/fuzz_seeds/tiled_map.tmj"),
+                                            load_json_file("tests/fixtures/fuzz_seeds/tiled_infinite.tmj")};
+    const auto tiled_map = [](const json::Value& doc, bool& ok) {
+        tilemap::TiledImportOptions o;
+        o.max_cells = 1u << 16;
+        auto m = tilemap::import_tiled_map(doc, o);
+        ok = m.ok();
+        if (ok)
+            for (const auto& t : m->tilesets) (void)tilemap::to_json(t.tileset);
+        return verdict(m);
+    };
+    fuzz_json("tiled map", tiled, tiled_map);
+    fuzz_bytes("tiled map", texts(tiled), via_text(tiled_map));
 
     const std::vector<json::Value> sheets = {parse_or_fail(
         R"({"format":"gamut.spritesheet","version":1,"texture":"00000000-0000-4000-8000-000000000001",)"

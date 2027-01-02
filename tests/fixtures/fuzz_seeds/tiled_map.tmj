@@ -1,0 +1,154 @@
+{
+ "type": "map",
+ "version": "1.10",
+ "tiledversion": "1.11.0",
+ "orientation": "orthogonal",
+ "renderorder": "right-down",
+ "width": 4,
+ "height": 3,
+ "tilewidth": 16,
+ "tileheight": 16,
+ "infinite": false,
+ "nextlayerid": 5,
+ "nextobjectid": 2,
+ "tilesets": [
+  {
+   "firstgid": 1,
+   "name": "dungeon",
+   "image": "dungeon_tiles.png",
+   "imagewidth": 64,
+   "imageheight": 32,
+   "tilewidth": 16,
+   "tileheight": 16,
+   "columns": 4,
+   "tilecount": 8,
+   "margin": 0,
+   "spacing": 0,
+   "properties": [
+    {
+     "name": "collision",
+     "type": "string",
+     "value": "none"
+    }
+   ],
+   "tiles": [
+    {
+     "id": 0,
+     "properties": [
+      {
+       "name": "collision",
+       "type": "string",
+       "value": "solid"
+      }
+     ]
+    },
+    {
+     "id": 5,
+     "properties": [
+      {
+       "name": "collision",
+       "type": "string",
+       "value": "one_way"
+      }
+     ]
+    },
+    {
+     "id": 6,
+     "animation": [
+      {
+       "tileid": 6,
+       "duration": 200
+      },
+      {
+       "tileid": 7,
+       "duration": 200
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "layers": [
+  {
+   "id": 1,
+   "type": "tilelayer",
+   "name": "Ground",
+   "width": 4,
+   "height": 3,
+   "x": 0,
+   "y": 0,
+   "opacity": 1,
+   "visible": true,
+   "data": [
+    1,
+    1,
+    1,
+    1,
+    2,
+    2147483651,
+    2684354564,
+    2,
+    1,
+    6,
+    6,
+    1
+   ]
+  },
+  {
+   "id": 2,
+   "type": "group",
+   "name": "Details",
+   "opacity": 0.75,
+   "visible": true,
+   "tintcolor": "#ffe0c0",
+   "offsetx": 16,
+   "offsety": 0,
+   "layers": [
+    {
+     "id": 3,
+     "type": "tilelayer",
+     "name": "Decor",
+     "width": 4,
+     "height": 3,
+     "x": 0,
+     "y": 0,
+     "opacity": 1,
+     "visible": true,
+     "encoding": "base64",
+     "compression": "zlib",
+     "data": "eJxjYGBgYGfABBwMDA5YhBkAB2QAUA=="
+    },
+    {
+     "id": 5,
+     "type": "tilelayer",
+     "name": "Moss",
+     "width": 4,
+     "height": 3,
+     "x": 0,
+     "y": 0,
+     "opacity": 0.5,
+     "visible": false,
+     "encoding": "base64",
+     "compression": "gzip",
+     "data": "H4sIAAAAAAAC/2NkYGBgRMJMQMzMwNDAwsCwgAkqxgbFIDYAQxAhcTAAAAA="
+    }
+   ]
+  },
+  {
+   "id": 4,
+   "type": "objectgroup",
+   "name": "Spawns",
+   "objects": [
+    {
+     "id": 1,
+     "name": "player",
+     "x": 24,
+     "y": 24,
+     "width": 0,
+     "height": 0,
+     "point": true
+    }
+   ]
+  }
+ ]
+}
