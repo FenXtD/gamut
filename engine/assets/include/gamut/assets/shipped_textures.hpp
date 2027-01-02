@@ -79,10 +79,16 @@ private:
     fs::Path cache_dir_;
     mutable std::mutex mutex_;
     std::set<std::string> material_textures_, exact_textures_;
+    // A cooked file's time alone does not identify its content: a shared-cache hit in any project
+    // touches the entry it is hard-linked to (ADR-0180), which moves this project's cooked time
+    // too. A time-only change is therefore checked against the cooked header (source key and
+    // dependency hashes) before the answer is recomputed (ADR-2675).
     struct Memo {
         std::uint64_t size{0};
         std::int64_t mtime{0};
         fs::Path path;
+        bool has_header{false};
+        std::uint64_t header_hash{0}; // fingerprint of the cooked header
     };
     mutable std::unordered_map<std::string, Memo> memo_;
     mutable Stats stats_;

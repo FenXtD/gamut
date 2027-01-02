@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Studio: the shipped-texture preview no longer re-hashes every texture on the main thread when another project (another Studio, a CLI import or a test) hits the shared cooked cache and touches the cooked files' times; only real content changes are resolved again (ADR-2675).
 - Groom: locs, box braids and cornrows hairstyles grow as sectioned ropes and braids on MIMIC heads (ADR-2674).
 - Docs: the diagnostics guide, known limitations and scorecard record minidumps on Windows and macOS as well as Linux, verified by `gamut_minidump` in CI on all three; backlog item X5 is done (ADR-2669).
 - Tests: CI's Debug and sanitizer lanes skip 24 more anatomy cases that take 2 s or more in Release, so the Debug anatomy suite fits its time limit again (ADR-2673).

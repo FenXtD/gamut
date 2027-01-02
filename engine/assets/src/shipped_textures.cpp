@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "gamut/assets/shipped_textures.hpp"
 
+#include "gamut/assets/cooked.hpp"
 #include "gamut/assets/database.hpp"
 #include "gamut/assets/material.hpp"
 #include "gamut/core/build_info.hpp"
@@ -11,6 +12,9 @@
 #include <cstring>
 #include <filesystem>
 #include <format>
+#include <optional>
+#include <span>
+#include <string>
 #include <system_error>
 
 namespace gamut::assets {
@@ -99,6 +103,17 @@ std::int64_t mtime_of(const fs::Path& p) {
     const auto t = std::filesystem::last_write_time(p, ec);
     return ec ? 0 : static_cast<std::int64_t>(t.time_since_epoch().count());
 }
+
+// What identifies a cooked file's content without hashing it: the source key (source bytes,
+// importer version and settings) and every dependency hash in its header. Empty when the header
+// does not parse, so a damaged file is never matched.
+std::optional<std::uint64_t> header_fingerprint(std::span<const std::uint8_t> cooked) {
+    auto h = read_header(cooked);
+    if (!h) return std::nullopt;
+    std::string desc = std::format("{}|{}|{:016x}", h->version, static_cast<int>(h->kind), h->key);
+    for (const auto& d : h->dependencies) desc += std::format("|{}|{:016x}", d.path, d.hash);
+    return fnv1a64(desc);
+}
 } // namespace
 
 Result<fs::Path> ShippedTextures::shipped_path(const AssetRecord& r, const fs::Path& cooked) const {
@@ -108,13 +123,27 @@ Result<fs::Path> ShippedTextures::shipped_path(const AssetRecord& r, const fs::P
     const std::uint64_t size = std::filesystem::file_size(cooked, ec);
     if (ec) return cooked; // the caller reports the missing file
     const std::int64_t mtime = mtime_of(cooked);
+    bool header_check = false;
     {
         std::lock_guard lock(mutex_);
-        if (auto it = memo_.find(id); it != memo_.end() && it->second.size == size && it->second.mtime == mtime)
-            return it->second.path;
+        if (auto it = memo_.find(id); it != memo_.end() && it->second.size == size) {
+            if (it->second.mtime == mtime) return it->second.path;
+            header_check = it->second.has_header;
+        }
     }
     auto view = fs::map_file(cooked);
     if (!view) return std::move(view).error();
+    const auto fingerprint = header_fingerprint(view->bytes());
+    if (header_check && fingerprint) {
+        // Only the time moved (a shared-cache touch, a copy that kept the bytes): the same header
+        // means the same cooked content, so the earlier answer stands without hashing the file.
+        std::lock_guard lock(mutex_);
+        if (auto it = memo_.find(id);
+            it != memo_.end() && it->second.size == size && it->second.has_header && it->second.header_hash == *fingerprint) {
+            it->second.mtime = mtime;
+            return it->second.path;
+        }
+    }
     const bool comp = compressible(r);
     const fs::Path entry = cache_entry(view->bytes(), comp);
     fs::Path result = cooked;
@@ -137,7 +166,7 @@ Result<fs::Path> ShippedTextures::shipped_path(const AssetRecord& r, const fs::P
         }
     }
     std::lock_guard lock(mutex_);
-    memo_[id] = Memo{size, mtime, result};
+    memo_[id] = Memo{size, mtime, result, fingerprint.has_value(), fingerprint.value_or(0)};
     ++stats_.assets;
     stats_.changed += changed;
     stats_.encoded += encoded;

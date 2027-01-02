@@ -26,6 +26,7 @@
 #include "gamut/script/script.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <ostream>
 #if defined(_WIN32)
@@ -969,6 +970,65 @@ TEST_CASE("export: the Studio texture preview and the export ship the same bytes
     auto in_pack = (*pk)->read(std::format(".gamut/cache/{}.vcooked", wall_id.to_string()));
     REQUIRE(in_pack.ok());
     CHECK(*in_pack == *preview_bytes);
+}
+
+TEST_CASE("export: a cooked file whose time alone moved keeps its texture preview answer (ADR-2675)") {
+    TempDir tmp("gamut_preview_touch");
+    const fs::Path src = make_project(tmp.path);
+    auto big = render::encode_png(render::make_checker(128, 8, 0xff2040c0u, 0xffc0a020u));
+    REQUIRE(big.ok());
+    write_bytes(src / "assets" / "textures" / "wall.png", *big);
+    auto db = assets::AssetDatabase::open(src);
+    REQUIRE(db.ok());
+    REQUIRE((*db)->import_all().failed == 0);
+    const Uuid wall_id = (*db)->find_path("textures/wall.png")->uuid;
+    assets::MaterialAsset wall;
+    wall.base_color_texture = wall_id;
+    REQUIRE(assets::save_material_file(src / "assets" / "materials" / "wall.vmat", wall).ok());
+    (void)(*db)->refresh();
+    auto shipped = assets::ShippedTextures::create(**db, "desktop");
+    REQUIRE(shipped.ok());
+    const fs::Path cooked = (*db)->cooked_path(wall_id);
+    const auto first = (*shipped)->shipped_path(*(*db)->find(wall_id), cooked);
+    REQUIRE(first.ok());
+    CHECK(first->parent_path().filename() == "export_cache");
+    REQUIRE((*shipped)->stats().assets == 1);
+    REQUIRE((*shipped)->stats().encoded == 1);
+
+    // A shared-cache hit in another project touches the entry this cooked file is hard-linked to
+    // (ADR-0180): only its time changes. The memo must not resolve (and hash) the file again.
+    std::error_code ec;
+    std::filesystem::last_write_time(cooked, std::filesystem::last_write_time(cooked, ec) + std::chrono::seconds(5), ec);
+    REQUIRE_FALSE(ec);
+    for (int i = 0; i < 3; ++i) {
+        const auto again = (*shipped)->shipped_path(*(*db)->find(wall_id), cooked);
+        REQUIRE(again.ok());
+        CHECK(*again == *first);
+    }
+    CHECK((*shipped)->stats().assets == 1);
+    CHECK((*shipped)->stats().encoded == 1);
+
+    // Real new content is still resolved again: a different source re-cooks with a new key.
+    auto other = render::encode_png(render::make_checker(128, 16, 0xff10a010u, 0xff2020f0u));
+    REQUIRE(other.ok());
+    write_bytes(src / "assets" / "textures" / "wall.png", *other);
+    auto reimported = (*db)->import(wall_id);
+    REQUIRE(reimported.ok());
+    REQUIRE(*reimported);
+    const auto fresh = (*shipped)->shipped_path(*(*db)->find(wall_id), cooked);
+    REQUIRE(fresh.ok());
+    CHECK((*shipped)->stats().assets == 2);
+    CHECK((*shipped)->stats().encoded == 2);
+    CHECK(*fresh != *first);
+
+    // A damaged cooked file of the same size is never matched by its (unparsable) header.
+    auto bytes = fs::read_binary(cooked);
+    REQUIRE(bytes.ok());
+    std::fill(bytes->begin(), bytes->begin() + std::min<std::size_t>(bytes->size(), 16), std::uint8_t{0});
+    write_bytes(cooked, *bytes);
+    std::filesystem::last_write_time(cooked, std::filesystem::last_write_time(cooked, ec) + std::chrono::seconds(10), ec);
+    const auto damaged = (*shipped)->shipped_path(*(*db)->find(wall_id), cooked);
+    CHECK((!damaged.ok() || (*shipped)->stats().assets == 3)); // resolved again or refused, never memoised
 }
 
 TEST_CASE("project: rendering.preview_textures round-trips and rejects unknown targets (ADR-0501)") {
