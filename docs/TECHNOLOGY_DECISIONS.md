@@ -21470,3 +21470,12 @@ The next-longest jobs were the thread sanitizer at 73 minutes and Linux Release 
 **Alternatives considered.** Moving the header into every test folder that uses it (15 copies) or into `engine/core` (it is a doctest helper, not engine code).
 
 **Consequences and limits.** Includes found through the include path (`"gamut/..."`, `"doctest.h"`) are not checked; only paths that resolve next to the including file are.
+
+### ADR-2696: Procedural graph benchmarks
+
+- Status: Accepted
+- Context: procedural graphs (ADR-2501) had no benchmark, so the cost of evaluating a large graph, of Copy Points (ADR-2692) and of keeping objects across rebuilds (ADR-2693) was never measured and regressions would go unnoticed.
+- Decision: `benchmarks/procgen_bench.cpp` (`gamut_bench_procgen`) times `pcg/evaluate_forest_10k` and `_100k` (a jittered grid through Noise Filter, Project to Surface on an analytic rolling surface, Random Keep and Transform aligned to the normal), `pcg/evaluate_copy_points_100k` (10 000 points times a 10-point pattern) and one ProceduralGraphSystem update of a 10 000-object component, `pcg/rebuild_10k_move` after the surface changes (every object kept and moved) and `pcg/rebuild_10k_respawn` after its primitive changes (every object destroyed and spawned again).
+- Evidence: `gamut_bench_procgen --reps 10` (Release, GCC 15.2, 2-core build machine): evaluate 10k p50 1.99 ms, 100k p50 35.8 ms (about 2.8 million points/s), Copy Points 100k p50 5.1 ms, rebuild 10k move p50 3.9 ms against respawn p50 14.7 ms, so keeping objects makes a rebuild about 3.8 times cheaper.
+- Alternatives considered: timing inside the procgen tests with GAMUT_CHECK_BUDGET (tests must stay fast and not depend on the machine; the harness records p50/p95 and JSON for comparisons).
+- Consequences and limits: the surface is analytic, not a terrain, so terrain sampling cost is not included; spawning cost is for primitives, not prefab instances.

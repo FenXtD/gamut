@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- `gamut_bench_procgen` times procedural graph evaluation, Copy Points and rebuilds: on 2 cores a 10 000-object rebuild that keeps its objects takes 3.9 ms against 14.7 ms for spawning them again (ADR-2696).
 - Build: sparse module checkouts (`get_gamut.py`) include the shared test header `tests/timing_budget.hpp`, the tilemap module's `third_party/stb` and the render tests' asset helpers again, and `manifest.py check` catches module tests that include files outside their checkout (ADR-2695).
 - Procedural graph rebuilds keep and move the objects of points that survive an edit instead of destroying and spawning everything again (ADR-2693).
 - Procedural graphs gain Copy Points, which stamps a source pattern onto every point, turned and scaled with it (ADR-2692).
