@@ -1128,6 +1128,90 @@ TEST_CASE("pcg: Inside Volume splits points in 3D, and volume nodes diagnose nam
     CHECK_FALSE(r.ok());
 }
 
+namespace {
+// The spawner's orientation for a point (ADR-2502): +Y onto up by the shortest arc, then yaw.
+math::Quat frame_of(const Vec3& up, float yaw) {
+    const math::Quat turn = math::Quat::axis_angle({0, 1, 0}, yaw);
+    const Vec3 u = math::normalize(up);
+    if (u.y < -0.9999f) return math::Quat::axis_angle({1, 0, 0}, math::kPi) * turn;
+    const Vec3 c = math::cross({0, 1, 0}, u);
+    return math::normalize(math::normalize(math::Quat{c.x, c.y, c.z, 1.0f + u.y}) * turn);
+}
+} // namespace
+
+// ADR-2703: a copy's up and yaw give exactly the target's frame times the pattern point's, even
+// when both lean and turn (before, a tilted pattern point on a tilted, yawed target was skewed).
+TEST_CASE("pcg: Copy Points orients copies exactly on tilted targets") {
+    ScriptGraph g;
+    g.domain = GraphDomain::Procedural;
+    const std::uint32_t targets = g.add_node("pcg.grid");
+    g.node(targets)->inputs.set("count_x", Value(3.0));
+    g.node(targets)->inputs.set("count_z", Value(1.0));
+    g.node(targets)->inputs.set("spacing", Value(10.0));
+    const std::uint32_t project = g.add_node("pcg.project");
+    const std::uint32_t stand = g.add_node("pcg.transform");
+    g.node(stand)->inputs.set("yaw_min", Value(0.0));
+    g.node(stand)->inputs.set("yaw_max", Value(360.0));
+    g.node(stand)->inputs.set("align_to_normal", Value(true));
+    const std::uint32_t pattern = g.add_node("pcg.grid");
+    g.node(pattern)->inputs.set("count_x", Value(2.0));
+    g.node(pattern)->inputs.set("count_z", Value(2.0));
+    // The pattern's points lean too (a cluster of tilted rocks): projected onto the slope and
+    // stood along its normal, with their own yaws.
+    const std::uint32_t lean = g.add_node("pcg.project");
+    const std::uint32_t twist = g.add_node("pcg.transform");
+    g.node(twist)->inputs.set("yaw_min", Value(0.0));
+    g.node(twist)->inputs.set("yaw_max", Value(360.0));
+    g.node(twist)->inputs.set("align_to_normal", Value(true));
+    const std::uint32_t copy = g.add_node("pcg.copy_points");
+    const std::uint32_t out = g.add_node(std::string(graph::kProceduralOutputNode));
+    REQUIRE(g.connect(targets, "points", project, "points"));
+    REQUIRE(g.connect(project, "points", stand, "points"));
+    REQUIRE(g.connect(stand, "points", copy, "points"));
+    REQUIRE(g.connect(pattern, "points", lean, "points"));
+    REQUIRE(g.connect(lean, "points", twist, "points"));
+    REQUIRE(g.connect(twist, "points", copy, "source"));
+    REQUIRE(g.connect(copy, "points", out, "points"));
+    graph::ProceduralContext ctx;
+    // A 35 degree slope rising along +X and falling along +Z a little: a normal off every axis.
+    const Vec3 n = math::normalize(Vec3{-0.7f, 1.0f, 0.2f});
+    ctx.surface = [n](float x, float z, graph::SurfaceHit& h) {
+        h.height = 0.7f * x - 0.2f * z;
+        h.normal = n;
+        return true;
+    };
+    const auto r = graph::evaluate_procedural_graph(g, ctx);
+    REQUIRE_MESSAGE(r.ok(), r.error_text());
+    REQUIRE(r.points.size() == 12);
+    // The inputs on their own: the stood-up targets and the twisted pattern.
+    ScriptGraph tg = g;
+    tg.disconnect_input(out, "points");
+    REQUIRE(tg.connect(stand, "points", out, "points"));
+    const auto t = graph::evaluate_procedural_graph(tg, ctx);
+    REQUIRE(t.points.size() == 3);
+    ScriptGraph pg = g;
+    pg.disconnect_input(out, "points");
+    REQUIRE(pg.connect(twist, "points", out, "points"));
+    const auto pat = graph::evaluate_procedural_graph(pg, ctx);
+    REQUIRE(pat.points.size() == 4);
+    for (std::size_t i = 0; i < 12; ++i) {
+        const ProceduralPoint& q = r.points[i];
+        const ProceduralPoint& tp = t.points[i / 4];
+        const ProceduralPoint& pp = pat.points[i % 4];
+        CHECK(math::dot(math::normalize(tp.up), n) == doctest::Approx(1.0f).epsilon(1e-4));
+        CHECK(math::dot(math::normalize(pp.up), n) == doctest::Approx(1.0f).epsilon(1e-4));
+        const math::Quat want = frame_of(tp.up, tp.yaw) * frame_of(pp.up, pp.yaw);
+        const math::Quat got = frame_of(q.up, q.yaw);
+        for (const Vec3 axis : {Vec3{1, 0, 0}, Vec3{0, 1, 0}, Vec3{0, 0, 1}}) {
+            const Vec3 a = want.rotate(axis), b = got.rotate(axis);
+            CHECK(math::length(a - b) < 1e-4f);
+        }
+        // Positions as before: the pattern offset in the target's frame.
+        const Vec3 at = tp.position + frame_of(tp.up, tp.yaw).rotate(pp.position);
+        CHECK(math::length(q.position - at) < 1e-4f);
+    }
+}
+
 TEST_CASE("pcg: Copy Points stamps a pattern onto every point, turned and scaled with it (ADR-2692)") {
     ScriptGraph g;
     g.domain = GraphDomain::Procedural;

@@ -280,6 +280,35 @@ private:
 [[nodiscard]] Vec3 spacing_position(const Vec3& p, bool across_ground) noexcept {
     return across_ground ? Vec3{p.x, 0.0f, p.z} : p;
 }
+// A point's orientation (the spawner's, ADR-2502): +Y turned onto `up` by the shortest arc, then
+// `yaw` radians about it.
+[[nodiscard]] math::Quat point_frame(const Vec3& up, float yaw) noexcept {
+    const math::Quat turn = math::Quat::axis_angle({0.0f, 1.0f, 0.0f}, std::isfinite(yaw) ? yaw : 0.0f);
+    const float len = math::length(up);
+    if (!(len > 1e-6f) || !std::isfinite(len)) return turn;
+    const Vec3 u = up / len;
+    math::Quat tilt{};
+    if (u.y < -0.9999f)
+        tilt = math::Quat::axis_angle({1.0f, 0.0f, 0.0f}, math::kPi);
+    else {
+        const Vec3 c = math::cross({0.0f, 1.0f, 0.0f}, u);
+        tilt = math::normalize(math::Quat{c.x, c.y, c.z, 1.0f + u.y});
+    }
+    return math::normalize(tilt * turn);
+}
+
+// The yaw that makes point_frame(up, yaw) equal `orientation`, whose +Y is `up` (ADR-2703): every
+// rotation is a shortest-arc tilt after a turn about +Y, so this is exact. Of the equivalent
+// angles, the one nearest `near`.
+[[nodiscard]] float yaw_about_up(const Vec3& up, const math::Quat& orientation, float near) noexcept {
+    const math::Quat turn = math::normalize(point_frame(up, 0.0f).conjugate() * orientation);
+    float yaw = 2.0f * std::atan2(turn.y, turn.w);
+    if (!std::isfinite(yaw) || !std::isfinite(near)) return std::isfinite(near) ? near : 0.0f;
+    constexpr float kTwoPi = 2.0f * math::kPi;
+    yaw += kTwoPi * std::round((near - yaw) / kTwoPi);
+    return yaw;
+}
+
 struct SpacingPositionsOf {
     const Points& pts;
     bool across_ground;
@@ -1010,7 +1039,7 @@ private:
 
     // Copy Points (ADR-2692): every source point, in each target point's frame. The frame is the
     // spawner's (ADR-2502): +Y turned to `up`, then `yaw` about it. A copy's up is the source up in
-    // that frame and its yaw the sum of both yaws, which is exact when the target stands upright.
+    // that frame and its yaw whatever makes its orientation the product of both (ADR-2703).
     Points copy_points(const GraphNode& n) {
         Points targets = input(n, "points");
         Points source = input(n, "source");
@@ -1025,22 +1054,7 @@ private:
         Points out;
         out.reserve(static_cast<std::size_t>(total));
         for (const ProceduralPoint& t : targets) {
-            math::Quat frame{};
-            if (rotate) {
-                const math::Quat turn = math::Quat::axis_angle({0.0f, 1.0f, 0.0f}, t.yaw);
-                const float len = math::length(t.up);
-                math::Quat tilt{};
-                if (len > 1e-6f && std::isfinite(len)) {
-                    const Vec3 u = t.up / len;
-                    if (u.y < -0.9999f)
-                        tilt = math::Quat::axis_angle({1.0f, 0.0f, 0.0f}, math::kPi);
-                    else {
-                        const Vec3 c = math::cross({0.0f, 1.0f, 0.0f}, u);
-                        tilt = math::normalize(math::Quat{c.x, c.y, c.z, 1.0f + u.y});
-                    }
-                }
-                frame = math::normalize(tilt * turn);
-            }
+            const math::Quat frame = rotate ? point_frame(t.up, t.yaw) : math::Quat{};
             const float k = scale ? t.scale : 1.0f;
             for (const ProceduralPoint& p : source) {
                 ProceduralPoint q = p;
@@ -1048,7 +1062,10 @@ private:
                 if (rotate) {
                     q.up = math::normalize(frame.rotate(p.up));
                     q.normal = math::normalize(frame.rotate(p.normal));
-                    q.yaw = p.yaw + t.yaw;
+                    // The copy's whole orientation, frame * source, expressed exactly as up and
+                    // yaw about up (ADR-2703); the yaw nearest p.yaw + t.yaw, which it equals on
+                    // an upright target.
+                    q.yaw = yaw_about_up(q.up, frame * point_frame(p.up, p.yaw), p.yaw + t.yaw);
                 }
                 q.scale = p.scale * k;
                 q.density = p.density * t.density;
