@@ -7,6 +7,7 @@
 
 #include <cmath>
 #include <filesystem>
+#include <format>
 #include <map>
 #include <ostream>
 
@@ -732,4 +733,97 @@ TEST_CASE(
     CHECK(procgen::procedural_volume_outline(v, at, lines) == 0);
     v.size = {std::numeric_limits<float>::quiet_NaN(), 1, 1};
     CHECK(procgen::procedural_volume_outline(v, at, lines) == 0);
+}
+
+TEST_CASE("pcg: rebuilds keep the objects of surviving points and move them (ADR-2693)") {
+    graph::ScriptGraph g;
+    g.domain = GraphDomain::Procedural;
+    const std::uint32_t grid = g.add_node("pcg.grid");
+    g.node(grid)->inputs.set("count_x", json::Value(10.0));
+    g.node(grid)->inputs.set("count_z", json::Value(10.0));
+    const std::uint32_t keep = g.add_node("pcg.random");
+    g.node(keep)->inputs.set("keep", json::Value(1.0));
+    const std::uint32_t project = g.add_node("pcg.project");
+    const std::uint32_t out = g.add_node(std::string(graph::kProceduralOutputNode));
+    REQUIRE(g.connect(grid, "points", keep, "points"));
+    REQUIRE(g.connect(keep, "inside", project, "points"));
+    REQUIRE(g.connect(project, "points", out, "points"));
+    float ground = 0.0f;
+    std::uint64_t revision = 1;
+    procgen::ProceduralGraphSettings settings;
+    settings.loader = [&](std::string_view) -> Result<std::string> { return graph::serialize_graph(g); };
+    settings.surface = [&](scene::Scene&) -> graph::SurfaceSampler {
+        return [&](float, float, graph::SurfaceHit& hit) {
+            hit.height = ground;
+            return true;
+        };
+    };
+    settings.surface_revision = [&](scene::Scene&) { return revision; };
+    procgen::ProceduralGraphSystem sys(settings);
+    scene::Scene s;
+    const Entity owner = s.create("Scatter");
+    const Entity keepsake = s.create("Keepsake", owner); // authored children are never touched
+    s.world().add<procgen::ProceduralGraphComponent>(owner).graph = "world/g.vpcg";
+    CHECK(sys.update(s) == 1);
+    CHECK(sys.stats().points == 100);
+    CHECK(sys.stats().reused == 0);
+    const auto by_seed = [&] {
+        std::map<std::uint32_t, Entity> m;
+        for (const Entity e : s.children(owner))
+            if (const auto* pd = s.world().get<procgen::ProceduralPointComponent>(e)) m[pd->seed] = e;
+        return m;
+    };
+    const auto first = by_seed();
+    REQUIRE(first.size() == 100);
+
+    // The ground rises: every object is kept and moved up.
+    ground = 2.0f;
+    ++revision;
+    CHECK(sys.update(s) == 1);
+    CHECK(sys.stats().reused == 100);
+    CHECK(by_seed() == first);
+    for (const auto& [seed, e] : first)
+        CHECK(s.world_matrix(e).transform_point({}).y == doctest::Approx(2.0f));
+
+    // The graph keeps about half: survivors keep their entities, the rest are destroyed.
+    g.node(keep)->inputs.set("keep", json::Value(0.5));
+    sys.reload();
+    CHECK(sys.update(s) == 1);
+    const auto half = by_seed();
+    CHECK(half.size() > 20);
+    CHECK(half.size() < 80);
+    CHECK(sys.stats().reused == half.size());
+    for (const auto& [seed, e] : half) {
+        REQUIRE(first.contains(seed));
+        CHECK(first.at(seed) == e);
+    }
+    std::size_t alive = 0;
+    for (const auto& [seed, e] : first)
+        alive += s.world().alive(e) ? 1 : 0;
+    CHECK(alive == half.size());
+    CHECK(s.children(owner).size() == half.size() + 1);
+    CHECK(s.world().alive(keepsake));
+    // Names follow the new point order.
+    for (const Entity e : s.children(owner))
+        if (const auto* pd = s.world().get<procgen::ProceduralPointComponent>(e))
+            CHECK(s.world().get<scene::Name>(e)->value == std::format("Point {}", pd->index));
+
+    // Back to all: the kept half stays, the other half is spawned again.
+    g.node(keep)->inputs.set("keep", json::Value(1.0));
+    sys.reload();
+    CHECK(sys.update(s) == 1);
+    CHECK(sys.stats().reused == half.size());
+    CHECK(sys.stats().points == 100);
+
+    // A different asset is not the same object: everything is spawned again.
+    s.world().get<procgen::ProceduralGraphComponent>(owner)->default_primitive = "sphere";
+    CHECK(sys.update(s) == 1);
+    CHECK(sys.stats().reused == 0);
+    CHECK(sys.stats().points == 100);
+
+    // A graph that fails clears the objects.
+    g.node(keep)->inputs.set("keep", json::Value(2.0));
+    sys.reload();
+    CHECK(sys.update(s) == 1);
+    CHECK(s.children(owner).size() == 1);
 }

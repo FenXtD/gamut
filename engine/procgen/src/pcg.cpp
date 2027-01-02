@@ -114,9 +114,51 @@ PcgSpawnStats spawn_procedural_points(scene::Scene& scene, Entity parent, const 
     auto& w = scene.world();
     std::shared_ptr<const std::vector<std::string>> names;
     if (options.point_data) names = std::make_shared<const std::vector<std::string>>(result.attributes);
+    // What each asset index shows, for matching earlier objects (ADR-2693).
+    std::vector<std::uint64_t> sources(plans.size());
+    for (std::size_t a = 0; a < sources.size(); ++a) {
+        const std::string_view asset =
+            a < result.assets.size() ? std::string_view(result.assets[a]) : std::string_view();
+        std::uint64_t h = fnv1a64(asset);
+        h = fnv1a64(asset.empty() ? std::string_view(options.default_primitive) : std::string_view(),
+                    h ^ 0x9E3779B97F4A7C15ull);
+        sources[a] = h ^ (options.generation * 0xBF58476D1CE4E5B9ull);
+    }
+    const auto reuse_key = [](std::uint64_t source, std::uint32_t seed) {
+        return source ^ (static_cast<std::uint64_t>(seed) * 0x94D049BB133111EBull);
+    };
+    std::unordered_map<std::uint64_t, std::vector<Entity>> earlier;
+    if (options.reuse && options.point_data) {
+        const std::vector<Entity> kids = scene.children(parent);
+        for (auto it = kids.rbegin(); it != kids.rend(); ++it) // popped from the back: first child first
+            if (const auto* pd = w.get<ProceduralPointComponent>(*it); pd && w.get<scene::TransientComponent>(*it))
+                earlier[reuse_key(pd->source, pd->seed)].push_back(*it);
+    }
     for (std::size_t i = 0; i < result.points.size(); ++i) {
         const graph::ProceduralPoint& p = result.points[i];
         const std::size_t a = p.asset < plans.size() ? p.asset : 0;
+        if (!earlier.empty()) {
+            if (const auto it = earlier.find(reuse_key(sources[a], p.seed));
+                it != earlier.end() && !it->second.empty()) {
+                const Entity e = it->second.back();
+                it->second.pop_back();
+                auto* pd = w.get<ProceduralPointComponent>(e);
+                if (auto* t = w.get<scene::Transform>(e)) {
+                    t->position = p.position;
+                    t->rotation = procedural_point_rotation(p.up, p.yaw) * pd->base_rotation;
+                    t->scale = pd->base_scale * p.scale;
+                }
+                if (pd->index != i)
+                    if (auto* nm = w.get<scene::Name>(e)) nm->value = std::format("{} {}", options.name, i);
+                pd->index = static_cast<std::uint32_t>(i);
+                pd->density = p.density;
+                pd->names = names;
+                pd->attributes = p.attributes;
+                ++stats.spawned;
+                ++stats.reused;
+                continue;
+            }
+        }
         if (!plans[a]) plans[a] = plan_for(result.asset_of(p), options);
         const AssetPlan& plan = *plans[a];
         if (plan.kind == AssetPlan::Kind::Skip) {
@@ -143,7 +185,11 @@ PcgSpawnStats spawn_procedural_points(scene::Scene& scene, Entity parent, const 
             else mr.mesh_asset = plan.uuid;
         }
         if (!w.get<scene::TransientComponent>(e)) w.add<scene::TransientComponent>(e);
+        math::Quat base_rotation{};
+        Vec3 base_scale{1, 1, 1};
         if (auto* t = w.get<scene::Transform>(e)) {
+            base_rotation = t->rotation;
+            base_scale = t->scale;
             t->position = p.position;
             t->rotation = procedural_point_rotation(p.up, p.yaw) * t->rotation;
             t->scale = t->scale * p.scale;
@@ -156,9 +202,17 @@ PcgSpawnStats spawn_procedural_points(scene::Scene& scene, Entity parent, const 
             pd.density = p.density;
             pd.names = names;
             pd.attributes = p.attributes;
+            pd.source = sources[a];
+            pd.base_rotation = base_rotation;
+            pd.base_scale = base_scale;
         }
         ++stats.spawned;
     }
+    for (auto& [key, left] : earlier)
+        for (const Entity e : left) {
+            scene.destroy(e);
+            ++stats.removed;
+        }
     return stats;
 }
 
@@ -472,18 +526,30 @@ std::uint32_t ProceduralGraphSystem::update(scene::Scene& scene) {
             break;
         }
         stale_since_.erase(owner.bits());
-        for (const Entity child : scene.children(owner))
-            if (w.get<scene::TransientComponent>(child)) scene.destroy(child);
+        // Earlier objects stay until the new points are known, so the ones whose point survived
+        // can be moved instead of spawned again (ADR-2693); any other outcome clears them.
+        const auto clear = [&](bool keep_points) {
+            for (const Entity child : scene.children(owner))
+                if (w.get<scene::TransientComponent>(child) && !(keep_points && w.get<ProceduralPointComponent>(child)))
+                    scene.destroy(child);
+        };
         auto* found = w.get<ProceduralGraphComponent>(owner);
-        if (!found) continue;
+        if (!found) {
+            clear(false);
+            continue;
+        }
         const ProceduralGraphComponent c = *found; // copy: spawning may move component storage
         found->built = settings_hash(c, revision_, surface, 0);
         ++stats_.built;
-        if (!c.enabled || c.graph.empty()) continue;
+        if (!c.enabled || c.graph.empty()) {
+            clear(false);
+            continue;
+        }
         auto g = graph(c.graph);
         if (const Reads* r = g ? reads(c.graph) : nullptr; r && r->any())
             if (auto* again = w.get<ProceduralGraphComponent>(owner)) again->built = settings_hash(c, revision_, surface, splines_for(c));
         if (!g) {
+            clear(false);
             ++stats_.failed;
             GAMUT_LOG_WARN("procgen", "procedural graph '{}': {}", c.graph, g.error().message);
             continue;
@@ -496,10 +562,12 @@ std::uint32_t ProceduralGraphSystem::update(scene::Scene& scene) {
         ctx.volumes = scene_volume_lookup(scene);
         graph::ProceduralResult result = graph::evaluate_procedural_graph(**g, ctx);
         if (!result.ok()) {
+            clear(false);
             ++stats_.failed;
             GAMUT_LOG_WARN("procgen", "procedural graph '{}': {}", c.graph, result.error_text());
             continue;
         }
+        clear(true);
         // World -> owner space (translation and rotation; see the header about scale).
         const math::Mat4 to_local = math::inverse(scene.world_matrix(owner));
         for (graph::ProceduralPoint& p : result.points) {
@@ -511,8 +579,10 @@ std::uint32_t ProceduralGraphSystem::update(scene::Scene& scene) {
         options.resolve = settings_.resolve;
         options.prefabs = settings_.prefabs;
         options.default_primitive = c.default_primitive;
+        options.reuse = true; // graph edits and reloads too: surviving points keep their objects (ADR-2693)
         const PcgSpawnStats spawned = spawn_procedural_points(scene, owner, result, options);
         stats_.points += spawned.spawned;
+        stats_.reused += spawned.reused;
         stats_.unresolved += spawned.unresolved;
     }
     return stats_.built;

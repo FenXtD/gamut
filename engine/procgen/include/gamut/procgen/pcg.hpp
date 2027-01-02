@@ -45,6 +45,11 @@ struct ProceduralPointComponent {
     std::array<float, graph::kMaxPointAttributes> attributes{};
     // The attribute's value, or nothing when the graph has no attribute of that name.
     [[nodiscard]] std::optional<float> attribute(std::string_view name) const noexcept;
+    // Runtime, for reusing the object in a later spawn (ADR-2693): what it shows (asset,
+    // default primitive and PcgSpawnOptions::generation) and its transform before the point's.
+    std::uint64_t source{0};
+    math::Quat base_rotation{};
+    math::Vec3 base_scale{1, 1, 1};
 };
 
 struct PcgSpawnOptions {
@@ -56,11 +61,18 @@ struct PcgSpawnOptions {
     std::string default_primitive{"cube"};
     std::string name{"Point"}; // entity name prefix: "Point 12"
     bool point_data{true};     // add a ProceduralPointComponent to each spawned object (ADR-2690)
+    // Reuse the parent's earlier spawned objects (ADR-2693): an object whose point is still there
+    // (same seed, asset and generation) is moved instead of destroyed and spawned again, the rest
+    // are destroyed. Needs point_data. Other transient children are left alone.
+    bool reuse{false};
+    std::uint64_t generation{0}; // bump to stop reusing objects (e.g. after assets change)
 };
 
 struct PcgSpawnStats {
     std::uint32_t spawned{0};
     std::uint32_t unresolved{0}; // points whose asset did not resolve or load
+    std::uint32_t reused{0};     // of `spawned`, objects kept from an earlier spawn (ADR-2693)
+    std::uint32_t removed{0};    // earlier objects destroyed because their point is gone
 };
 
 // Spawns one transient child of `parent` per point (see the header comment).
@@ -93,6 +105,7 @@ struct ProceduralGraphStats {
     std::uint32_t failed{0};     // components whose graph did not load or evaluate (last update)
     std::uint32_t unresolved{0}; // points whose asset did not resolve (last update)
     std::uint32_t pending{0};    // stale components left for a later update (budget or settling, ADR-2687)
+    std::uint32_t reused{0};     // of `points`, objects moved rather than spawned again (ADR-2693)
 };
 
 // Project-relative path -> file text (e.g. procedural_graph_directory_loader).
