@@ -28,6 +28,7 @@ gamut_add_module(assets
         src/import_presets.cpp
         src/importers.cpp
         src/instantiate.cpp
+        src/tiled_import.cpp
         src/gltf_export.cpp
         src/fbx_import.cpp
         src/blend_import.cpp

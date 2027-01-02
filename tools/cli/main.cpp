@@ -78,6 +78,7 @@
 #include "gamut/assets/reference_rigs.hpp"
 #include "gamut/assets/skeleton.hpp"
 #include "gamut/assets/sprite_atlas.hpp"
+#include "gamut/assets/tiled_import.hpp"
 #include "gamut/render/skinning.hpp"
 #include "gamut/library/install.hpp"
 #include "gamut/library/library.hpp"
@@ -181,6 +182,7 @@ constexpr const char* kUsage =
     "  skeleton <model|mannequin_m|quadruped|mech> [--migration F]... [--json]  bones, roles, weights; apply/check skeleton migrations\n"
     "  photo <image> --out MODEL.glb [--resolution N] [--width M] [--inflation X] [--detail M] [--unlit] ...  3D model from one photo\n"
     "  sprites pack <folder> --out ATLAS.png | import <export.json> --out SHEET.vsheet [--project P]  packed sprite atlases\n"
+    "  tilemap import <map.tmj> --project P [--out PREFAB.vprefab] [--ppu N]  Tiled map -> tile sets + tilemap prefab\n"
     "  merge <base> <ours> <theirs> [--output F] [--prefer ours|theirs] [--report F.json]  three-way merge of scenes and JSON assets\n"
     "  ci <project> [--provider github|gitlab] [--engine-ref REF] [--frames N] [--no-export] [--force] [--print]  write a CI workflow\n"
     "  find <project> <text> [--regex] [--case] [--word] [--include *.luau,...] [--json]  search the project's text files\n"
@@ -2149,6 +2151,56 @@ int cmd_sprites(const std::vector<std::string>& a) {
         return error("unknown action '" + action + "' (pack or import)\n" + p.help());
     }
     if (!note.empty()) std::printf("note: %s\n", note.c_str());
+    return 0;
+}
+
+// `gamut tilemap import` (ADR-2694): a Tiled JSON map inside a project's assets folder becomes
+// .vtileset files next to its images and a .vprefab with one Tilemap per layer.
+int cmd_tilemap(const std::vector<std::string>& a) {
+    cli::Parser p("gamut tilemap", "Import a Tiled JSON map (.tmj) into a project as tile sets and a tilemap prefab");
+    p.positional("action", "import", true)
+        .positional("map", "the .tmj, inside the project's assets folder", true)
+        .option("project", "project folder")
+        .option("out", "the .vprefab to write, relative to the project (default: next to the map)")
+        .option("ppu", "pixels per world unit (0: one unit per tile)", "0")
+        .flag("json", "print a JSON summary");
+    if (wants_help(a)) return std::printf("%s", p.help().c_str()), 0;
+    if (auto st = p.parse(a); !st) return error(st.error().message + "\n" + p.help());
+    if (p.get("action") != "import") return error("unknown action '" + p.get("action") + "' (import)\n" + p.help());
+    if (!p.has("project") || p.get("project").empty()) return error("--project is required");
+    auto proj = project::Project::open(p.get("project"));
+    if (!proj) return error(proj.error().message);
+    auto db = assets::AssetDatabase::open(proj->root());
+    if (!db) return error(db.error().message);
+    // The map may be given relative to the working directory or to the project.
+    std::string map = p.get("map");
+    std::error_code ec;
+    if (const fs::Path rel = std::filesystem::relative(std::filesystem::absolute(map), std::filesystem::absolute((*db)->assets_dir()), ec);
+        !ec && std::filesystem::exists(map) && !rel.empty() && !rel.generic_string().starts_with(".."))
+        map = rel.generic_string();
+    assets::TiledProjectOptions o;
+    o.pixels_per_unit = static_cast<float>(p.get_number("ppu", 0));
+    if (p.has("out")) o.prefab = p.get("out");
+    auto r = assets::import_tiled_project_map(**db, map, o);
+    if (!r) return error(r.error().message);
+    if (p.has("json")) {
+        json::Value v = json::Value::object();
+        v.set("prefab", r->prefab_path);
+        v.set("prefab_uuid", r->prefab.to_string());
+        json::Value ts = json::Value::array();
+        for (const auto& t : r->tilesets) ts.push(t);
+        v.set("tilesets", std::move(ts));
+        v.set("layers", static_cast<std::uint64_t>(r->layers));
+        v.set("cells", static_cast<std::uint64_t>(r->cells));
+        json::Value w = json::Value::array();
+        for (const auto& line : r->warnings) w.push(line);
+        v.set("warnings", std::move(w));
+        std::printf("%s\n", json::stringify(v).c_str());
+        return 0;
+    }
+    for (const auto& w : r->warnings) std::printf("warning: %s\n", w.c_str());
+    std::printf("imported %zu layers (%zu tiles) and %zu tile sets into %s\n", r->layers, r->cells, r->tilesets.size(),
+                r->prefab_path.c_str());
     return 0;
 }
 
@@ -4998,6 +5050,7 @@ int main(int argc, char** argv) {
     if (cmd == "human") return cmd_human(args);
     if (cmd == "skeleton") return cmd_skeleton(args);
     if (cmd == "sprites") return cmd_sprites(args);
+    if (cmd == "tilemap") return cmd_tilemap(args);
     if (cmd == "version" || cmd == "--version")
         return std::printf("Gamut %s (script API %s)\n", build::version(), script::to_string(script::kScriptApiVersion).c_str()), 0;
     if (cmd == "help" || cmd == "--help" || cmd == "-h") return std::printf("%s", kUsage), 0;

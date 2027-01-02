@@ -1,0 +1,23 @@
+{
+ "type": "tileset",
+ "name": "dungeon",
+ "image": "dungeon.png",
+ "imagewidth": 64,
+ "imageheight": 112,
+ "tilewidth": 16,
+ "tileheight": 16,
+ "columns": 4,
+ "tilecount": 28,
+ "tiles": [
+  {
+   "id": 0,
+   "properties": [
+    {
+     "name": "collision",
+     "type": "string",
+     "value": "solid"
+    }
+   ]
+  }
+ ]
+}

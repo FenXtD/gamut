@@ -1,0 +1,36 @@
+{
+ "type": "map",
+ "orientation": "orthogonal",
+ "width": 3,
+ "height": 2,
+ "tilewidth": 16,
+ "tileheight": 16,
+ "infinite": false,
+ "tilesets": [
+  {
+   "firstgid": 1,
+   "source": "dungeon.tsj"
+  }
+ ],
+ "layers": [
+  {
+   "type": "tilelayer",
+   "name": "Ground",
+   "width": 3,
+   "height": 2,
+   "data": [
+    1,
+    1,
+    1,
+    2,
+    0,
+    2147483651
+   ]
+  },
+  {
+   "type": "objectgroup",
+   "name": "Spawns",
+   "objects": []
+  }
+ ]
+}

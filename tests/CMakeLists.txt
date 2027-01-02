@@ -541,6 +541,15 @@ add_test(NAME gamut_cli_sprites
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cli/sprites_smoke.cmake)
 set_tests_properties(gamut_cli_sprites PROPERTIES LABELS "cli")
 
+# `gamut tilemap import` (ADR-2694) on a checked-in Tiled map. No GPU needed.
+add_test(NAME gamut_cli_tiled
+    COMMAND ${CMAKE_COMMAND}
+        -DGAMUT_CLI=$<TARGET_FILE:gamut_cli>
+        -DDATA=${CMAKE_CURRENT_SOURCE_DIR}/data/tiled
+        -DWORK=${CMAKE_BINARY_DIR}/test_output/cli_tiled
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cli/tiled_smoke.cmake)
+set_tests_properties(gamut_cli_tiled PROPERTIES LABELS "cli")
+
 # `gamut merge` and `gamut merge install` (ADR-0578), including a real `git merge` through the
 # driver when git is installed. No GPU needed.
 add_test(NAME gamut_cli_merge
@@ -775,8 +784,10 @@ gamut_add_test(gamut_tilemap_tests
     SOURCES
         tilemap/tilemap_tests.cpp
         tilemap/tiled_tests.cpp
-    DEPS GAMUT::Tilemap GAMUT::Physics GAMUT::Core
+        tilemap/tiled_project_tests.cpp
+    DEPS GAMUT::Tilemap GAMUT::Assets GAMUT::Physics GAMUT::Core
     LABELS tilemap)
+target_compile_definitions(gamut_tilemap_tests PRIVATE GAMUT_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 
 gamut_add_test(gamut_world_tests
     SOURCES
