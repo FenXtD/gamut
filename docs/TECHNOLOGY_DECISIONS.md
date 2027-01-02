@@ -21223,6 +21223,7 @@ The next-longest jobs were the thread sanitizer at 73 minutes and Linux Release 
 - Evidence: the change is inside `#if defined(_WIN32)`; the Linux Release build of `gamut_core` and its crash tests are unaffected. The Windows behaviour is verified by `gamut_minidump` in the windows-latest CI jobs after this commit; no Windows machine was available locally.
 - Alternatives considered: not registering `signal()` handlers for the hardware exceptions on Windows (the report reason would change from `SIGSEGV` to `EXCEPTION_ACCESS_VIOLATION`, breaking the reasons diagnostics bundles and tests rely on, and `signal()` would still be needed for SIGABRT), or a vectored exception handler (it runs before every first-chance exception, including ones the game catches).
 - Consequences and limits: a crash on a thread the CRT does not wrap still goes through the unhandled-exception filter, which already requests a dump; only one of the two paths runs per crash (`g_in_fatal`).
+
 ### ADR-2670: an Age control for child bodies in the Character Creator
 
 - Status: Accepted (2027-01-02). Closes the "no Age slider in the Character Creator" deferral of ADR-2490.
