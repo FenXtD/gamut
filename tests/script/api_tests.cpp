@@ -196,7 +196,7 @@ TEST_CASE("script budget: time the thread is blocked or descheduled is not charg
     CHECK(spin.error().message.find("time budget") != std::string::npos);
     // The budget counts CPU time, so a loaded runner (Windows Debug on a shared runner took 2.2 s)
     // stretches the wall clock; an unbounded loop would never return at all.
-    CHECK(took < 6.0);
+    CHECK(took < 6.0); // termination bound: the time budget ends the loop
     // Blocking before a busy loop does not buy the loop extra time.
     auto both = (*host)->eval("plugins.call('block', '0') while true do end");
     REQUIRE_FALSE(both.ok());
@@ -215,7 +215,7 @@ TEST_CASE("script budget: pcall inside the script cannot swallow the timeout") {
     const double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     REQUIRE_FALSE(r.ok());
     CHECK(r.error().message.find("time budget") != std::string::npos);
-    CHECK(took < 2.0);
+    CHECK(took < 2.0); // termination bound: nested pcall does not reset the time budget
     // xpcall with a handler and nested pcalls are stopped the same way.
     auto x = (*host)->eval("local n = 0 while true do xpcall(function() while true do end end, function(e) n += 1 return e end) end");
     REQUIRE_FALSE(x.ok());

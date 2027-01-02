@@ -295,6 +295,7 @@ TEST_CASE("import queue: cancelling a running import stops it and keeps the prev
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     const auto t0 = std::chrono::steady_clock::now();
     q->reset();
+    // termination bound: reset() cancels the running import instead of waiting for it.
     CHECK(std::chrono::steady_clock::now() - t0 < std::chrono::seconds(5));
 }
 

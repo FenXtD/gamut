@@ -8,6 +8,7 @@
 #include "gamut/physics/physics.hpp"
 #include "gamut/scene/scene.hpp"
 #include "gamut/traffic/traffic.hpp"
+#include "../timing_budget.hpp"
 
 #include <doctest.h>
 
@@ -484,8 +485,8 @@ TEST_CASE("procgen city: generation time") {
     const double mesh = std::chrono::duration<double, std::milli>(t2 - t1).count();
     std::printf("[perf] city 12x12: %zu buildings, %zu props, %zu meshes, %zu triangles; generate %.2f ms, meshes %.2f ms\n",
                 city->buildings.size(), city->props.size(), meshes.size(), tris, gen, mesh);
-    CHECK(gen < 500.0);
-    CHECK(mesh < 5000.0);
+    GAMUT_CHECK_BUDGET(gen, 500.0); // ADR-2677
+    GAMUT_CHECK_BUDGET(mesh, 5000.0);
 }
 
 TEST_CASE("procgen city: pedestrians at signalled junctions wait for the walk phase (ADR-0300)") {

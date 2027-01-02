@@ -1006,6 +1006,13 @@ if(Python3_Interpreter_FOUND)
                  --root ${PROJECT_SOURCE_DIR})
         set_tests_properties(gamut_msvc_shadow_lint PROPERTIES LABELS "tools")
     endif()
+    # Wall-clock budgets asserted in Debug or sanitizer builds (ADR-2677).
+    if(EXISTS ${PROJECT_SOURCE_DIR}/tools/lint/check_timing_asserts.py)
+        add_test(NAME gamut_timing_asserts_lint COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/lint/check_timing_asserts.py
+                 --root ${PROJECT_SOURCE_DIR})
+        add_test(NAME gamut_timing_asserts_lint_tests COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/timing_asserts_lint_tests.py)
+        set_tests_properties(gamut_timing_asserts_lint gamut_timing_asserts_lint_tests PROPERTIES LABELS "tools")
+    endif()
     # Module manifest (docs/MODULES.md) matches the gamut_add_module dependencies.
     add_test(NAME gamut_module_manifest COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/components/manifest.py check)
     set_tests_properties(gamut_module_manifest PROPERTIES LABELS "tools")

@@ -305,7 +305,7 @@ TEST_CASE("text search: Cancel stops inside a big file (ADR-1476)") {
     const auto took = std::chrono::steady_clock::now() - start;
     REQUIRE_FALSE(r.ok());
     CHECK(r.error().code == ErrorCode::Cancelled);
-    CHECK(took < std::chrono::seconds(20));
+    CHECK(took < std::chrono::seconds(20)); // termination bound: the search stops when cancelled
 }
 
 TEST_CASE("text search: regular expressions support lookbehind (ADR-1474)") {

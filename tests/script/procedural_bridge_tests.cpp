@@ -223,7 +223,7 @@ return true
     REQUIRE_MESSAGE(r, (r ? "" : r.error().message));
     // Three budget-sized conversions; unbounded, one takes hours. ThreadSanitizer Debug runs
     // them in about 65 s, so the bound is 300 s: far below unbounded, above every CI lane.
-    CHECK(seconds < 300.0);
+    CHECK(seconds < 300.0); // termination bound: the conversions are budget-sized
 
     // ScriptHost::eval converts its result outside any pcall: an error result, not an exception.
     auto e = host->eval("local t = {} for _ = 1, 30 do t = {t, t} end return t", &s);

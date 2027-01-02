@@ -3,6 +3,7 @@
 // so no translation unit is big enough to crash MSVC (ADR-1475).
 #include "../render/gpu_fixture.hpp"
 #include "../assets/skinned_model.hpp"
+#include "../timing_budget.hpp"
 #include "gamut/assets/importers.hpp"
 #include "gamut/animation/animation.hpp"
 #include "gamut/animation/controller_edit.hpp"
@@ -2418,7 +2419,7 @@ TEST_CASE("studio imports: frames keep running while a batch of BC7 textures coo
         CHECK(res->ok);
     }
     CHECK(frames >= 8);
-    CHECK(worst < total / 4.0);
+    GAMUT_CHECK_BUDGET(worst, total / 4.0); // ADR-2677
 }
 
 TEST_CASE("studio model import settings: the dialog reads its summary on a worker, after a queued import (ADR-2609)") {
