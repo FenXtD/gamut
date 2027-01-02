@@ -79,6 +79,22 @@ math::Vec4 Tileset::tile_uv(std::uint32_t tile) const noexcept {
     return {c * w, r * h, (c + 1) * w, (r + 1) * h};
 }
 
+std::uint32_t Tileset::animated_tile(std::uint32_t tile, double seconds) const noexcept {
+    const auto it = animations.find(tile);
+    if (it == animations.end() || it->second.empty()) return tile;
+    const std::vector<TileFrame>& frames = it->second;
+    double total = 0;
+    for (const TileFrame& f : frames) total += std::isfinite(f.duration) && f.duration > 0 ? f.duration : 0.0;
+    if (!(total > 0) || !std::isfinite(seconds) || seconds <= 0) return frames.front().tile;
+    double t = std::fmod(seconds, total);
+    for (const TileFrame& f : frames) {
+        const double d = std::isfinite(f.duration) && f.duration > 0 ? f.duration : 0.0;
+        if (t < d) return f.tile;
+        t -= d;
+    }
+    return frames.back().tile; // rounding at the very end of the loop
+}
+
 TileCollision Tileset::collision_of(std::int32_t tile) const noexcept {
     if (tile < 0) return TileCollision::None;
     const auto it = collision.find(static_cast<std::uint32_t>(tile));
@@ -123,6 +139,24 @@ Result<Tileset> parse_tileset(const Value& doc) {
                 if (!col) return bad(std::format("tile {}: 'collision' must be \"none\", \"solid\" or \"one_way\"", key));
                 t.collision[index] = *col;
             }
+            if (const Value* a = def.find("animation"); a && !a->is_null()) {
+                if (!a->is_array() || a->size() == 0 || a->size() > kMaxTileFrames)
+                    return bad(std::format("tile {}: 'animation' must list 1..{} frames", key, kMaxTileFrames));
+                std::vector<TileFrame> frames;
+                frames.reserve(a->size());
+                for (std::size_t i = 0; i < a->size(); ++i) {
+                    const Value& f = a->as_array()[i];
+                    std::int32_t frame_tile = 0;
+                    if (!f.is_object() || !read_tile(f["tile"], count, frame_tile, false))
+                        return bad(std::format("tile {}: animation frame {} needs a 'tile' in 0..{}", key, i, count - 1));
+                    const double seconds = f["duration"].as_number(0.0);
+                    if (!f["duration"].is_number() || !std::isfinite(seconds) || seconds <= 0 || seconds > kMaxTileFrameSeconds)
+                        return bad(std::format("tile {}: animation frame {} needs a 'duration' in seconds (0, {}]", key, i,
+                                               kMaxTileFrameSeconds));
+                    frames.push_back({static_cast<std::uint32_t>(frame_tile), static_cast<float>(seconds)});
+                }
+                t.animations[index] = std::move(frames);
+            }
         }
     }
     if (const Value* terrains = doc.find("terrains"); terrains && !terrains->is_null()) {
@@ -156,10 +190,22 @@ Value to_json(const Tileset& t) {
     Value tiles = Value::object();
     std::vector<std::uint32_t> keys;
     for (const auto& [k, c] : t.collision) keys.push_back(k);
+    for (const auto& [k, frames] : t.animations)
+        if (!frames.empty() && !t.collision.contains(k)) keys.push_back(k);
     std::sort(keys.begin(), keys.end());
     for (const std::uint32_t k : keys) {
         Value def = Value::object();
-        def.set("collision", to_string(t.collision.at(k)));
+        if (const auto c = t.collision.find(k); c != t.collision.end()) def.set("collision", to_string(c->second));
+        if (const auto a = t.animations.find(k); a != t.animations.end() && !a->second.empty()) {
+            Value frames = Value::array();
+            for (const TileFrame& f : a->second) {
+                Value fv = Value::object();
+                fv.set("tile", f.tile);
+                fv.set("duration", static_cast<double>(f.duration));
+                frames.push(std::move(fv));
+            }
+            def.set("animation", std::move(frames));
+        }
         tiles.set(std::to_string(k), std::move(def));
     }
     v.set("tiles", std::move(tiles));
@@ -630,6 +676,7 @@ void TilemapSystem::update(Scene& scene) {
         if (!ts) ++stats_.missing_tilesets;
         rt->tileset = ts;
         rt->resolved = map->tileset;
+        rt->time = time_;
         const bool want = map->collision && ts;
         const bool edges = map->edge_collision;
         const bool stale = rt->built_revision != map->revision || rt->built_tileset != ts.get() ||
@@ -686,7 +733,10 @@ void TilemapSystem::update(Scene& scene) {
 
 void add_tilemap_systems(gameplay::Simulation& sim, TilemapSystem& system) {
     TilemapSystem* sys = &system;
-    sim.add_system("tilemap.pre", gameplay::Phase::PreUpdate, [sys](Scene& scene, const gameplay::FrameTime&) { sys->update(scene); });
+    sim.add_system("tilemap.pre", gameplay::Phase::PreUpdate, [sys](Scene& scene, const gameplay::FrameTime& ft) {
+        sys->set_time(ft.time);
+        sys->update(scene);
+    });
     sim.add_system("tilemap.post", gameplay::Phase::PostUpdate, [sys](Scene& scene, const gameplay::FrameTime&) { sys->update(scene); });
 }
 

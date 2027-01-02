@@ -5,9 +5,9 @@
 // What is read: orthogonal maps, finite or infinite (chunks); tile layers as CSV arrays or base64
 // (uncompressed, zlib, gzip or zstd), in group layers to any depth; embedded and external
 // tilesets cut from one image; per-tile flips and rotations (Tiled's H, V and D flags as Gamut
-// orientations); layer visibility, opacity, tint colour and whole-tile offsets; and a custom
-// "collision" property ("solid", "one_way" or "none") on a tileset (its default) or on a tile.
-// Everything else (object and image layers, animations, collision shapes drawn in Tiled, other
+// orientations); layer visibility, opacity, tint colour and whole-tile offsets; tile animations
+// (ADR-2704); and a custom "collision" property ("solid", "one_way" or "none") on a tileset (its
+// default) or on a tile. Everything else (object and image layers, collision shapes drawn in Tiled, other
 // properties) is skipped with a warning, so an import never silently loses content.
 //
 // Coordinates: Tiled's row r (down) and column c become Gamut cell (c, -1 - r), so the map's

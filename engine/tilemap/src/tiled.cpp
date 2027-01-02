@@ -221,8 +221,23 @@ Status read_tileset(const json::Value& ts, std::string_view folder, Source& out,
             const std::string tile_where = std::format("{} tile {}", where, *id);
             const auto c = collision_property(tile, tile_where, warnings);
             if (c) t.collision[*id] = *c;
-            if (tile.find("animation"))
-                warn(warnings, std::format("{}: tile animations are not imported (the first frame is shown)", where));
+            if (const json::Value* anim = tile.find("animation"); anim && !anim->is_null()) {
+                // Tiled frames: {"tileid": local tile, "duration": milliseconds} (ADR-2704).
+                std::vector<TileFrame> frames;
+                bool usable = anim->is_array() && anim->size() > 0 && anim->size() <= kMaxTileFrames;
+                for (std::size_t i = 0; usable && i < anim->size(); ++i) {
+                    const json::Value& f = anim->as_array()[i];
+                    const auto frame_tile = whole(f["tileid"], kMaxTiles - 1);
+                    const double ms = f["duration"].as_number(0.0);
+                    usable = frame_tile && *frame_tile < *count && std::isfinite(ms) && ms > 0 &&
+                             ms <= 1000.0 * kMaxTileFrameSeconds;
+                    if (usable) frames.push_back({*frame_tile, static_cast<float>(ms / 1000.0)});
+                }
+                if (usable) t.animations[*id] = std::move(frames);
+                else warn(warnings, std::format("{}: its animation has a frame without a valid tile or duration; the "
+                                                "tile is not animated",
+                                                tile_where));
+            }
             if (tile.find("objectgroup") && !c)
                 warn(warnings, std::format("{}: collision shapes drawn in Tiled are ignored; give tiles a \"collision\" "
                                            "property (\"solid\" or \"one_way\") instead",

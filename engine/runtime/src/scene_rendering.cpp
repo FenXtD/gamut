@@ -4042,6 +4042,7 @@ std::uint32_t extract_sprites(Scene& scene, GpuAssetCache& assets, render::Sprit
             const float rotation = math::to_euler(rot).z;
             const math::Vec2 size{map.cell_size.x * scale.x, map.cell_size.y * scale.y};
             const std::uint32_t tiles = ts.tile_count();
+            const bool animated = !ts.animations.empty();
             // Camera culling (ADR-0256): the view rectangle in the map's local plane gives a cell
             // range, padded by one cell. Small ranges look cells up directly; otherwise every
             // painted cell is tested against the range.
@@ -4099,7 +4100,9 @@ std::uint32_t extract_sprites(Scene& scene, GpuAssetCache& assets, render::Sprit
                 sp.layer = map.layer;
                 sp.flip_x = cell.flip_x;
                 sp.flip_y = cell.flip_y;
-                sp.uv = ts.tile_uv(static_cast<std::uint32_t>(cell.tile));
+                // Animated tiles (ADR-2704) swap the frame, keeping the cell's flips and turn.
+                const auto painted = static_cast<std::uint32_t>(cell.tile);
+                sp.uv = ts.tile_uv(animated ? ts.animated_tile(painted, rt.time) : painted);
                 sp.lit = true;
                 batch.draw(sp);
                 ++count;

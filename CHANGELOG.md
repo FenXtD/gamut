@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Tilemaps: tile sets animate tiles (per-tile `animation` frames with durations, looping on the game clock and keeping each cell's flips and turn; collision stays with the painted tile), and Tiled tile animations import (ADR-2704).
 - Procedural graphs: Copy Points turns copies of leaning pattern points correctly on tilted, turned targets instead of approximating (ADR-2703).
 - Prefab instances placed by a procedural graph update when the prefab file is edited and hot reloaded; other graph-placed objects are kept (ADR-2702).
 - The engine audit is reviewed for 2 January 2027: AI and navigation (3.5), collaboration (2.5) and build and deploy (2.5) move up, six more rows gain evidence, and the comparison chart is redrawn as a dot plot with the gap to the best engine, its review date and mean scores (ADR-2700).

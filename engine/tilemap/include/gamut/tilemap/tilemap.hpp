@@ -9,7 +9,9 @@
 //     "texture": "<uuid of the tile texture>",
 //     "columns": 8, "rows": 4,                   // grid, tiles numbered row by row from top-left
 //     "collision": "none",                        // default for tiles not listed below
-//     "tiles": { "0": { "collision": "solid" }, "9": { "collision": "one_way" } },
+//     "tiles": { "0": { "collision": "solid" }, "9": { "collision": "one_way" },
+//                "4": { "animation": [ { "tile": 4, "duration": 0.15 },   // seconds per frame,
+//                                      { "tile": 5, "duration": 0.15 } ] } },  // looping
 //     "terrains": {                               // autotiling: 16 tiles per terrain indexed by the
 //       "ground": [ 0, 1, 2, ... 15 ]             // 4-bit mask of same-terrain neighbours
 //     }                                           // (north = 1, east = 2, south = 4, west = 8)
@@ -54,18 +56,33 @@ struct Terrain {
     std::array<std::int32_t, 16> tiles{}; // tile for each neighbour mask (N=1, E=2, S=4, W=8)
 };
 
+// Animated tiles (ADR-2704): a cell painted with an animated tile shows each frame's tile for
+// its duration, looping, on one clock shared by every map (as in Tiled), keeping the cell's flips
+// and turn. Collision and autotiling use the painted tile, never the frame shown.
+struct TileFrame {
+    std::uint32_t tile{0};
+    float duration{0.1f}; // seconds, > 0
+    friend bool operator==(const TileFrame&, const TileFrame&) = default;
+};
+inline constexpr std::size_t kMaxTileFrames = 256;
+inline constexpr float kMaxTileFrameSeconds = 3600.0f;
+
 struct Tileset {
     Uuid texture;
     std::uint32_t columns{1}, rows{1};
     TileCollision default_collision{TileCollision::None};
     std::unordered_map<std::uint32_t, TileCollision> collision; // per-tile overrides
     std::vector<Terrain> terrains;
+    std::unordered_map<std::uint32_t, std::vector<TileFrame>> animations; // by painted tile
 
     [[nodiscard]] std::uint32_t tile_count() const noexcept { return columns * rows; }
     // u0, v0 (top), u1, v1 (bottom) of a tile, as render::Sprite::uv.
     [[nodiscard]] math::Vec4 tile_uv(std::uint32_t tile) const noexcept;
     [[nodiscard]] TileCollision collision_of(std::int32_t tile) const noexcept;
     [[nodiscard]] std::int32_t terrain_index(std::string_view name) const noexcept; // -1 when missing
+    // The tile drawn for painted `tile` at `seconds` on the animation clock: `tile` itself when it
+    // is not animated (or the clock is negative or not finite, which shows the first frame).
+    [[nodiscard]] std::uint32_t animated_tile(std::uint32_t tile, double seconds) const noexcept;
 };
 
 [[nodiscard]] Result<Tileset> parse_tileset(const json::Value& doc);
@@ -181,6 +198,7 @@ struct TilemapRuntime {
     bool built_collision{false};
     bool built_edges{false};
     std::uint32_t boxes{0}, outlines{0};
+    double time{0}; // the system's animation clock at the last update, for drawing
 };
 
 struct TilemapStats {
@@ -196,6 +214,10 @@ public:
     void clear_cache();  // after .vtileset files changed
     [[nodiscard]] std::shared_ptr<const Tileset> tileset(const Uuid& id);
     void update(scene::Scene& scene);
+    // Seconds on the tile animation clock, copied into every map's TilemapRuntime by update().
+    // add_tilemap_systems sets it from the simulation's time; Studio holds it at 0 while editing.
+    void set_time(double seconds) noexcept { time_ = seconds; }
+    [[nodiscard]] double time() const noexcept { return time_; }
     [[nodiscard]] const TilemapStats& stats() const noexcept { return stats_; }
 
 private:
@@ -203,6 +225,7 @@ private:
     std::unordered_map<Uuid, std::shared_ptr<const Tileset>, UuidHash> added_, cache_;
     TilemapStats stats_;
     std::uint64_t generation_{0};
+    double time_{0};
 };
 
 // Runs update() in PreUpdate (before physics steps) and PostUpdate (after scripts painted).

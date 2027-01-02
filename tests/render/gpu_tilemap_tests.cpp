@@ -256,3 +256,59 @@ TEST_CASE("gpu: flipped and quarter-turned tiles draw as oriented_uv describes (
     std::error_code ec;
     sfs::remove_all(project, ec);
 }
+
+// Animated tiles on the GPU (ADR-2704): tile 0 of a red/green tile set plays red for half a second
+// and then green; the renderer draws whichever frame the system's clock is on.
+TEST_CASE("gpu: animated tiles draw the frame of the tilemap clock (ADR-2704)") {
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    const sfs::path project = sfs::temp_directory_path() / ("gamut_tileanim_" + Uuid::generate().to_string().substr(0, 8));
+    sfs::create_directories(project / "assets");
+    render::Image img{.width = 16, .height = 8, .pixels = {}};
+    for (std::uint32_t y = 0; y < 8; ++y)
+        for (std::uint32_t x = 0; x < 16; ++x) {
+            const bool left = x < 8;
+            img.pixels.insert(img.pixels.end(), {std::uint8_t(left ? 255 : 0), std::uint8_t(left ? 0 : 255), 0, 255});
+        }
+    REQUIRE(render::save_png(project / "assets" / "tiles.png", img).ok());
+    auto db = assets::AssetDatabase::open(project);
+    REQUIRE(db.ok());
+    REQUIRE((*db)->import_all().failed == 0);
+    const Uuid tex = (*db)->find_path("tiles.png")->uuid;
+    write_text(project / "assets" / "water.vtileset",
+               R"({"format":"gamut.tileset","version":1,"texture":")" + tex.to_string() +
+                   R"(","columns":2,"rows":1,"tiles":{"0":{"animation":[{"tile":0,"duration":0.5},{"tile":1,"duration":0.5}]}}})",
+               0);
+    (void)(*db)->refresh();
+    const auto* rec = (*db)->find_path("water.vtileset");
+    REQUIRE(rec);
+
+    runtime::GpuAssetCache cache(*gpu().ctx, db->get());
+    tilemap::TilemapSystem tiles(assets::tileset_provider(**db));
+    tilemap::register_components();
+    scene::Scene s;
+    const scene::Entity e = s.create("Water");
+    s.world().get<scene::Transform>(e)->position = {-1, -1, 0};
+    {
+        auto& m = s.world().add<tilemap::TilemapComponent>(e);
+        m.tileset = rec->uuid;
+        m.cell_size = {2, 2};
+        tilemap::set_tile(m, 0, 0, 0, true); // flipped: the frame keeps the cell's orientation
+    }
+    const auto centre_at = [&](double seconds, const char* name) {
+        tiles.set_time(seconds);
+        tiles.update(s);
+        const Frame f = draw(s, cache, name);
+        REQUIRE(f.sprites == 1);
+        return test::pixel(f.px, 64, 32, 32);
+    };
+    const std::uint32_t first = centre_at(0.25, "tilemap_anim_first");
+    CHECK(channel(first, 0) > 200);
+    CHECK(channel(first, 1) < 40);
+    const std::uint32_t second = centre_at(0.75, "tilemap_anim_second");
+    CHECK(channel(second, 1) > 200);
+    CHECK(channel(second, 0) < 40);
+    const std::uint32_t looped = centre_at(1.1, "tilemap_anim_looped");
+    CHECK(channel(looped, 0) > 200);
+    std::error_code ec;
+    sfs::remove_all(project, ec);
+}

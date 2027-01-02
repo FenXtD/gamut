@@ -11,6 +11,9 @@
 #include <cmath>
 #include <filesystem>
 #include <format>
+#include <limits>
+#include <memory>
+#include <string>
 #include <ostream>
 #include <utility>
 #include <vector>
@@ -112,6 +115,82 @@ TEST_CASE("tile set: parse, validation and round trip") {
     REQUIRE(loaded.ok());
     CHECK(loaded->texture == tex);
     std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("tile set: animated tiles loop on one clock and keep the painted tile's collision (ADR-2704)") {
+    auto t = parse_text(R"({"format":"gamut.tileset","version":1,"columns":4,"rows":1,"collision":"none",
+        "tiles":{"0":{"collision":"solid","animation":[{"tile":0,"duration":0.5},{"tile":1,"duration":0.25},
+                                                     {"tile":3,"duration":0.25}]},
+                 "2":{"animation":[{"tile":2,"duration":1}]}}})");
+    REQUIRE_MESSAGE(t.ok(), t.error().message);
+    REQUIRE(t->animations.size() == 2);
+    CHECK(t->animations.at(0) == std::vector<TileFrame>{{0, 0.5f}, {1, 0.25f}, {3, 0.25f}});
+    // A one-second loop: 0 for [0, 0.5), 1 for [0.5, 0.75), 3 for [0.75, 1), then again.
+    CHECK(t->animated_tile(0, 0.0) == 0);
+    CHECK(t->animated_tile(0, 0.49) == 0);
+    CHECK(t->animated_tile(0, 0.5) == 1);
+    CHECK(t->animated_tile(0, 0.8) == 3);
+    CHECK(t->animated_tile(0, 1.1) == 0);
+    CHECK(t->animated_tile(0, 10000.6) == 1);
+    CHECK(t->animated_tile(0, -3.0) == 0); // a clock before the start shows the first frame
+    CHECK(t->animated_tile(0, std::numeric_limits<double>::quiet_NaN()) == 0);
+    CHECK(t->animated_tile(0, std::numeric_limits<double>::infinity()) == 0);
+    CHECK(t->animated_tile(1, 0.6) == 1); // not animated
+    CHECK(t->animated_tile(2, 0.6) == 2);
+    CHECK(t->collision_of(0) == TileCollision::Solid);
+    CHECK(t->collision_of(1) == TileCollision::None);
+
+    // Round trip: tiles with only an animation get an entry of their own.
+    auto again = parse_tileset(to_json(*t));
+    REQUIRE(again.ok());
+    CHECK(again->animations == t->animations);
+    CHECK(again->collision_of(0) == TileCollision::Solid);
+    CHECK_FALSE(again->collision.contains(2));
+
+    const auto fails = [](std::string_view tiles) {
+        return !parse_text(std::string(R"({"format":"gamut.tileset","version":1,"columns":2,"rows":1,"tiles":)") +
+                           std::string(tiles) + "}")
+                    .ok();
+    };
+    CHECK(fails(R"({"0":{"animation":[]}})"));
+    CHECK(fails(R"({"0":{"animation":{"tile":0}}})"));
+    CHECK(fails(R"({"0":{"animation":[{"tile":2,"duration":0.1}]}})"));  // past the grid
+    CHECK(fails(R"({"0":{"animation":[{"tile":-1,"duration":0.1}]}})"));
+    CHECK(fails(R"({"0":{"animation":[{"tile":1}]}})"));                  // no duration
+    CHECK(fails(R"({"0":{"animation":[{"tile":1,"duration":0}]}})"));
+    CHECK(fails(R"({"0":{"animation":[{"tile":1,"duration":"1"}]}})"));
+    CHECK(fails(R"({"0":{"animation":[{"tile":1,"duration":4000}]}})"));
+    std::string many = R"({"0":{"animation":[)";
+    for (std::size_t i = 0; i <= kMaxTileFrames; ++i) many += std::string(i ? "," : "") + R"({"tile":1,"duration":0.1})";
+    CHECK(fails(many + "]}}"));
+
+    // The system copies its clock into every map; the simulation drives it. Collision is built
+    // from the painted tile and does not change while the animation plays.
+    auto shared = std::make_shared<const Tileset>(*t);
+    const Uuid id = Uuid::generate();
+    TilemapSystem system;
+    system.add_tileset(id, shared);
+    scene::Scene scene;
+    register_components();
+    const scene::Entity e = scene.create("Water");
+    auto& map = scene.world().add<TilemapComponent>(e);
+    map.tileset = id;
+    set_tile(map, 0, 0, 0);
+    gameplay::Simulation sim;
+    add_tilemap_systems(sim, system);
+    for (int i = 0; i < 36; ++i) sim.tick(scene, 1.0f / 60);
+    const auto* rt = scene.world().get<TilemapRuntime>(e);
+    REQUIRE(rt);
+    CHECK(rt->time == doctest::Approx(system.time()));
+    CHECK(rt->time > 0.5);
+    CHECK(shared->animated_tile(0, rt->time) == 1);
+    CHECK(rt->outlines == 1); // edge collision (the default) traces the solid tile
+    const std::uint32_t rebuilds = system.stats().collision_rebuilds;
+    for (int i = 0; i < 30; ++i) sim.tick(scene, 1.0f / 60);
+    CHECK(system.stats().collision_rebuilds == rebuilds);
+    system.set_time(0);
+    system.update(scene);
+    CHECK(scene.world().get<TilemapRuntime>(e)->time == 0.0);
 }
 
 TEST_CASE("tilemap: set, fill, clear, bounds and revisions") {

@@ -197,7 +197,8 @@ TEST_CASE("tiled: tilesets carry collision properties; unusable tilesets and str
         R"("columns":2,"tilecount":4,"properties":[{"name":"collision","type":"string","value":"solid"}],)"
         R"("tiles":[{"id":1,"properties":[{"name":"collision","type":"string","value":"one_way"}]},)"
         R"({"id":2,"properties":[{"name":"collision","type":"string","value":"none"}]},)"
-        R"({"id":3,"animation":[{"tileid":0,"duration":100}],"objectgroup":{"objects":[]}}])";
+        R"({"id":3,"animation":[{"tileid":0,"duration":100},{"tileid":2,"duration":250}],"objectgroup":{"objects":[]}},)"
+        R"({"id":0,"animation":[{"tileid":9,"duration":100}]}])";
     auto m = import_text(map_text(R"("data":[1,2,3,4,0,0])", props));
     REQUIRE_MESSAGE(m.ok(), m.error().message);
     const Tileset& t = m->tilesets[0].tileset;
@@ -205,7 +206,14 @@ TEST_CASE("tiled: tilesets carry collision properties; unusable tilesets and str
     CHECK(t.collision_of(1) == TileCollision::OneWay);
     CHECK(t.collision_of(2) == TileCollision::None);
     CHECK(t.collision_of(3) == TileCollision::Solid);
-    CHECK(mentions(*m, "tile animations are not imported"));
+    // Tile animations come across in seconds (ADR-2704); one naming a tile past the tileset is
+    // dropped with a warning rather than failing the import.
+    REQUIRE(t.animations.contains(3));
+    CHECK(t.animations.at(3) == std::vector<TileFrame>{{0, 0.1f}, {2, 0.25f}});
+    CHECK(t.animated_tile(3, 0.05) == 0);
+    CHECK(t.animated_tile(3, 0.2) == 2);
+    CHECK_FALSE(t.animations.contains(0));
+    CHECK(mentions(*m, "tile 0: its animation has a frame without a valid tile or duration"));
     CHECK(mentions(*m, "collision shapes drawn in Tiled are ignored"));
 
     // A second tileset used by the same layer splits it; tilesets no layer uses are dropped.
