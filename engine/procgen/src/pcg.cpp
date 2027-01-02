@@ -158,6 +158,16 @@ void register_procedural_graph_components() {
             .field(&C::project, "project", {.tooltip = "Let Project nodes land on the scene's terrain"})
             .field(&C::enabled, "enabled")
             .commit();
+        using V = ProceduralVolumeComponent;
+        scene::Schema<V>("ProceduralVolume", "World")
+            .enumeration(&V::shape, "shape", {"box", "sphere"},
+                         {.tooltip = "Box: the whole box; Sphere: the ball (or ellipsoid) that fits inside it"})
+            .field(&V::size, "size",
+                   {.min = 0,
+                    .max = 100000,
+                    .speed = 0.1f,
+                    .tooltip = "Width, height and depth in metres, before the entity's scale"})
+            .commit();
     });
 }
 
@@ -189,7 +199,8 @@ Result<std::shared_ptr<const graph::ScriptGraph>> ProceduralGraphSystem::graph(c
     parsed->domain = graph::GraphDomain::Procedural;
     auto shared = std::make_shared<const graph::ScriptGraph>(std::move(*parsed));
     cache_[path] = shared;
-    reads_[path] = {graph::procedural_graph_spline_names(*shared), graph::procedural_graph_mesh_names(*shared)};
+    reads_[path] = {graph::procedural_graph_spline_names(*shared), graph::procedural_graph_mesh_names(*shared),
+                    graph::procedural_graph_volume_names(*shared)};
     return shared;
 }
 
@@ -285,6 +296,43 @@ std::uint64_t scene_mesh_revision(scene::Scene& scene, std::span<const std::stri
     return mesh_revision(scene, &names);
 }
 
+graph::VolumeLookup scene_volume_lookup(scene::Scene& scene) {
+    scene::Scene* s = &scene;
+    return [s](std::string_view name, graph::ProceduralVolume& out) {
+        const Entity e = s->find_by_name(name);
+        if (e == scene::kNullEntity || s->world().get<scene::TransientComponent>(e)) return false;
+        const auto* v = s->world().get<ProceduralVolumeComponent>(e);
+        if (!v) return false;
+        out.to_world = s->world_matrix(e) * math::Mat4::scale(v->size);
+        out.sphere = v->shape == ProceduralVolumeShape::Sphere;
+        return true;
+    };
+}
+
+namespace {
+std::uint64_t volume_revision(scene::Scene& scene, const std::span<const std::string>* names) {
+    std::uint64_t h = 0xcbf29ce484222325ull;
+    const auto mix_bytes = [&h](const void* data, std::size_t size) {
+        h = fnv1a64(std::string_view(static_cast<const char*>(data), size), h);
+    };
+    scene.world().each<ProceduralVolumeComponent>([&](Entity e, ProceduralVolumeComponent& v) {
+        if (scene.world().get<scene::TransientComponent>(e)) return;
+        if (!named_in(scene, e, names)) return;
+        if (const auto* n = scene.world().get<scene::Name>(e)) h = fnv1a64(n->value, h);
+        mix_bytes(&v.shape, sizeof v.shape);
+        mix_bytes(&v.size, sizeof v.size);
+        const math::Mat4 m = scene.world_matrix(e);
+        mix_bytes(&m, sizeof m);
+    });
+    return h;
+}
+} // namespace
+
+std::uint64_t scene_volume_revision(scene::Scene& scene) { return volume_revision(scene, nullptr); }
+std::uint64_t scene_volume_revision(scene::Scene& scene, std::span<const std::string> names) {
+    return volume_revision(scene, &names);
+}
+
 const ProceduralGraphSystem::Reads* ProceduralGraphSystem::reads(const std::string& path) const {
     const auto it = reads_.find(path);
     return it == reads_.end() ? nullptr : &it->second;
@@ -311,7 +359,7 @@ std::uint32_t ProceduralGraphSystem::update(scene::Scene& scene) {
     const std::uint64_t surface = settings_.surface_revision ? settings_.surface_revision(scene) : 0;
     // Graphs follow edits to the splines and meshes they name, and no others (ADR-2505,
     // ADR-2519, ADR-2680). Each set of names is hashed once per update.
-    std::map<std::vector<std::string>, std::uint64_t> spline_revs, mesh_revs;
+    std::map<std::vector<std::string>, std::uint64_t> spline_revs, mesh_revs, volume_revs;
     const auto splines_for = [&](const ProceduralGraphComponent& c) -> std::uint64_t {
         if (!c.enabled) return 0;
         const Reads* r = reads(c.graph);
@@ -326,6 +374,11 @@ std::uint32_t ProceduralGraphSystem::update(scene::Scene& scene) {
             auto [it, fresh] = mesh_revs.try_emplace(r->meshes, 0);
             if (fresh) it->second = scene_mesh_revision(scene, r->meshes);
             h = (h ^ it->second) * 0x100000001b3ull + 1;
+        }
+        if (!r->volumes.empty()) { // ADR-2681
+            auto [it, fresh] = volume_revs.try_emplace(r->volumes, 0);
+            if (fresh) it->second = scene_volume_revision(scene, r->volumes);
+            h = (h ^ it->second) * 0x100000001b3ull + 3;
         }
         return h;
     };
@@ -345,7 +398,7 @@ std::uint32_t ProceduralGraphSystem::update(scene::Scene& scene) {
         ++stats_.built;
         if (!c.enabled || c.graph.empty()) continue;
         auto g = graph(c.graph);
-        if (const Reads* r = g ? reads(c.graph) : nullptr; r && (!r->splines.empty() || !r->meshes.empty()))
+        if (const Reads* r = g ? reads(c.graph) : nullptr; r && r->any())
             if (auto* again = w.get<ProceduralGraphComponent>(owner)) again->built = settings_hash(c, revision_, surface, splines_for(c));
         if (!g) {
             ++stats_.failed;
@@ -357,6 +410,7 @@ std::uint32_t ProceduralGraphSystem::update(scene::Scene& scene) {
         if (c.project && settings_.surface) ctx.surface = settings_.surface(scene);
         ctx.splines = scene_spline_lookup(scene);
         if (settings_.mesh_data) ctx.meshes = scene_mesh_lookup(scene, settings_.mesh_data);
+        ctx.volumes = scene_volume_lookup(scene);
         graph::ProceduralResult result = graph::evaluate_procedural_graph(**g, ctx);
         if (!result.ok()) {
             ++stats_.failed;

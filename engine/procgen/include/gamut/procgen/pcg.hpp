@@ -103,6 +103,22 @@ using MeshDataSource = std::function<bool(scene::Scene& scene, scene::Entity ent
 // The same over the MeshRenderers called one of `names` only (ADR-2680).
 [[nodiscard]] std::uint64_t scene_mesh_revision(scene::Scene& scene, std::span<const std::string> names);
 
+// A volume procedural graphs can fill or filter by (ADR-2681): a box `size` metres across, or the
+// ellipsoid inscribed in it, centred on its entity and moved, rotated and scaled with it. Volume
+// Sampler and Inside Volume nodes name the entity.
+enum class ProceduralVolumeShape : std::uint8_t { Box, Sphere };
+struct ProceduralVolumeComponent {
+    ProceduralVolumeShape shape{ProceduralVolumeShape::Box};
+    math::Vec3 size{10, 10, 10};
+};
+// Volumes for procedural graphs: `name` is a non-transient entity with a ProceduralVolumeComponent.
+// The lookup holds a reference to `scene`.
+[[nodiscard]] graph::VolumeLookup scene_volume_lookup(scene::Scene& scene);
+// Changes when any volume (its name, shape, size or world transform) does.
+[[nodiscard]] std::uint64_t scene_volume_revision(scene::Scene& scene);
+// The same over the volumes called one of `names` only (as ADR-2680 does for splines).
+[[nodiscard]] std::uint64_t scene_volume_revision(scene::Scene& scene, std::span<const std::string> names);
+
 struct ProceduralGraphSettings {
     ProceduralGraphTextLoader loader;
     std::function<Uuid(std::string_view path)> resolve; // see PcgSpawnOptions
@@ -130,10 +146,13 @@ public:
 private:
     [[nodiscard]] Result<std::shared_ptr<const graph::ScriptGraph>> graph(const std::string& path);
     ProceduralGraphSettings settings_;
-    // The spline and mesh names a loaded graph reads (ADR-2680); null when it is not loaded.
+    // The spline, mesh and volume names a loaded graph reads (ADR-2680, ADR-2681); null when it
+    // is not loaded.
     struct Reads {
         std::vector<std::string> splines;
         std::vector<std::string> meshes;
+        std::vector<std::string> volumes;
+        [[nodiscard]] bool any() const noexcept { return !splines.empty() || !meshes.empty() || !volumes.empty(); }
     };
     [[nodiscard]] const Reads* reads(const std::string& path) const;
     std::unordered_map<std::string, Reads> reads_;
@@ -142,7 +161,8 @@ private:
     ProceduralGraphStats stats_;
 };
 
-// Registers ProceduralGraphComponent with the scene reflection (register_components calls it).
+// Registers ProceduralGraphComponent and ProceduralVolumeComponent with the scene reflection (register_components calls
+// it).
 void register_procedural_graph_components();
 
 // Runs update() in Phase::PreUpdate ("procgen.graphs"), after the terrain system resolved its

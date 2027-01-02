@@ -147,6 +147,24 @@ std::vector<NodeDesc> build_library() {
          "count points scattered over the triangles of the entity named `mesh` (one with a Mesh Renderer), evenly by area. "
          "Each point takes its triangle's normal; align_to_normal stands objects along it (moss on rocks, barnacles on a "
          "hull, lights along a ceiling).");
+    // Volumes (ADR-2681).
+    node("pcg.volume_sample", "Volume", "Volume Sampler",
+         {pin("volume", T::String, Value(std::string())), pin("spacing", T::Number, Value(1.0)),
+          pin("jitter", T::Number, Value(0.0))},
+         {points()},
+         "Fills the volume named `volume` (an entity with a Procedural Volume component: a box or a sphere) with "
+         "points on a "
+         "3D grid spacing metres apart, lined up with the world axes so moving the volume does not reshuffle the "
+         "points it "
+         "still covers. Jitter (0..1) moves each point randomly by up to that fraction of the spacing; points jittered "
+         "out of "
+         "the volume are dropped. Follow with Random Keep for a sparser fill: floating debris, fireflies, asteroid "
+         "fields.");
+    node("pcg.volume_filter", "Volume", "Inside Volume", {points(), pin("volume", T::String, Value(std::string()))},
+         inside_outside(),
+         "Splits the points by whether they lie inside the volume named `volume`, in 3D (a rotated or stretched box or "
+         "an "
+         "ellipsoid): keep trees out of a clearing, fill a cave, limit a scatter to a drawn region.");
     node("pcg.asset", "Modify", "Set Asset", {points(), pin("asset", T::String, Value(std::string()))}, {points()},
          "What the points spawn: a prefab or mesh asset path. Tag branches with different assets and Merge them.");
     return L;
@@ -424,7 +442,14 @@ private:
         } else if (t == "pcg.mesh_surface") {
             if (literal(n, "mesh").as_string_or("").empty()) error(n.id, "mesh", "name the mesh entity to use");
             count("count");
-        } else if (t == "pcg.set_attribute" || t == "pcg.filter_attribute" || t == "pcg.use_attribute" || t == "pcg.attribute_math") {
+        } else if (t == "pcg.volume_sample" || t == "pcg.volume_filter") {
+            if (literal(n, "volume").as_string_or("").empty()) error(n.id, "volume", "name the volume entity to use");
+            if (t == "pcg.volume_sample") {
+                positive("spacing");
+                fraction("jitter");
+            }
+        } else if (t == "pcg.set_attribute" || t == "pcg.filter_attribute" || t == "pcg.use_attribute" ||
+                   t == "pcg.attribute_math") {
             const auto identifier = [](const std::string& name) {
                 return !name.empty() && name.size() <= 64 && (std::isalpha(static_cast<unsigned char>(name[0])) || name[0] == '_') &&
                        std::all_of(name.begin(), name.end(), [](char ch) { return std::isalnum(static_cast<unsigned char>(ch)) || ch == '_'; });
@@ -740,6 +765,12 @@ private:
             return {std::move(in)};
         }
         if (t == "pcg.mesh_surface") return {mesh_points(n)};
+        if (t == "pcg.volume_sample") return {volume_points(n)};
+        if (t == "pcg.volume_filter") {
+            const Volume* v = volume(n);
+            if (!v) return {Points{}, Points{}};
+            return split(input(n, "points"), [&](const ProceduralPoint& p) { return v->contains(p.position); });
+        }
         if (t == "pcg.filter_attribute") {
             const auto slot = static_cast<std::size_t>(attribute_slot(n));
             const float lo = number(n, "min"), hi = number(n, "max");
@@ -1054,6 +1085,113 @@ private:
         return pts;
     }
 
+    // A looked-up volume with its inverse and world bounds (ADR-2681).
+    struct Volume {
+        math::Mat4 to_local;
+        bool sphere{false};
+        Vec3 lo, hi; // world-space bounds of the eight corners
+        [[nodiscard]] bool contains(Vec3 p) const noexcept {
+            const Vec3 l = to_local.transform_point(p);
+            if (sphere) return math::dot(l, l) <= 0.25f;
+            return std::abs(l.x) <= 0.5f && std::abs(l.y) <= 0.5f && std::abs(l.z) <= 0.5f;
+        }
+    };
+    // The volume the node names, looked up once per name; null (and an error) when it is missing
+    // or has no size.
+    const Volume* volume(const GraphNode& n) {
+        const std::string name = literal(n, "volume").as_string_or("");
+        if (const auto it = volumes_.find(name); it != volumes_.end()) {
+            if (!it->second) error(n.id, "volume", std::format("no usable volume named '{}'", name));
+            return it->second ? &*it->second : nullptr;
+        }
+        std::optional<Volume> found;
+        std::string why =
+            ctx_.volumes ? std::format("no volume named '{}'", name) : std::string("no volumes are available here");
+        ProceduralVolume v;
+        if (ctx_.volumes && ctx_.volumes(name, v)) {
+            Volume vol;
+            vol.sphere = v.sphere;
+            vol.lo = Vec3{std::numeric_limits<float>::infinity()};
+            vol.hi = Vec3{-std::numeric_limits<float>::infinity()};
+            bool finite = true;
+            for (int c = 0; c < 8; ++c) {
+                const Vec3 corner = v.to_world.transform_point(
+                    {(c & 1) ? 0.5f : -0.5f, (c & 2) ? 0.5f : -0.5f, (c & 4) ? 0.5f : -0.5f});
+                finite = finite && std::isfinite(corner.x) && std::isfinite(corner.y) && std::isfinite(corner.z);
+                vol.lo = math::min(vol.lo, corner);
+                vol.hi = math::max(vol.hi, corner);
+            }
+            // The volume's edge lengths and the volume they span (the 3x3 determinant): a flat or
+            // collapsed volume has no inside to sample.
+            const Vec3 ax = v.to_world.transform_vector({1, 0, 0}), ay = v.to_world.transform_vector({0, 1, 0}),
+                       az = v.to_world.transform_vector({0, 0, 1});
+            const float det = math::dot(ax, math::cross(ay, az));
+            if (!finite || !std::isfinite(det))
+                why = std::format("volume '{}' has a transform that is not finite", name);
+            else if (std::abs(det) < 1e-9f)
+                why = std::format("volume '{}' has no size (a zero or flat scale)", name);
+            else {
+                vol.to_local = math::inverse(v.to_world);
+                found = vol;
+            }
+        }
+        auto& slot = volumes_[name] = found;
+        if (!slot) {
+            error(n.id, "volume", why);
+            return nullptr;
+        }
+        return &*slot;
+    }
+
+    // A world-aligned lattice over the volume's bounds, spacing apart, keeping the cells inside.
+    // Each point's seed comes from its lattice cell, so a point keeps its seed (and its yaw,
+    // scale and fate downstream) when the volume moves or grows around it.
+    Points volume_points(const GraphNode& n) {
+        const Volume* v = volume(n);
+        if (!v) return {};
+        const float s = number(n, "spacing");
+        const float jitter = number(n, "jitter") * s;
+        constexpr int kLimit = 1 << 28;
+        const auto first = [&](float lo) { return math::floor_to_int(std::ceil(lo / s), -kLimit, kLimit); };
+        const auto last = [&](float hi) { return math::floor_to_int(std::floor(hi / s), -kLimit, kLimit); };
+        const int x0 = first(v->lo.x), x1 = last(v->hi.x), y0 = first(v->lo.y), y1 = last(v->hi.y), z0 = first(v->lo.z),
+                  z1 = last(v->hi.z);
+        if (x1 < x0 || y1 < y0 || z1 < z0) return {};
+        const double cells = (static_cast<double>(x1) - x0 + 1.0) * (static_cast<double>(y1) - y0 + 1.0) *
+                             (static_cast<double>(z1) - z0 + 1.0);
+        // A box fills its bounds at most; a sphere about half of them. Refuse before allocating
+        // when even the kept cells could not fit the limit, and bound the walk over the bounds.
+        if (cells > 4.0 * static_cast<double>(kMaxProceduralPoints)) {
+            error(
+                n.id, "spacing",
+                std::format("spacing {} would test {:.0f} lattice cells in the volume's bounds; the point limit is {}",
+                            s, cells, kMaxProceduralPoints));
+            return {};
+        }
+        const std::uint32_t base = mix(ctx_.seed, n.id);
+        Points pts;
+        for (int z = z0; z <= z1; ++z)
+            for (int y = y0; y <= y1; ++y)
+                for (int x = x0; x <= x1; ++x) {
+                    ProceduralPoint p;
+                    p.position = Vec3{static_cast<float>(x), static_cast<float>(y), static_cast<float>(z)} * s;
+                    p.seed = mix(mix(mix(base, static_cast<std::uint32_t>(x)), static_cast<std::uint32_t>(y)),
+                                 static_cast<std::uint32_t>(z));
+                    if (jitter > 0.0f)
+                        p.position +=
+                            Vec3{chance(p, n, 1) - 0.5f, chance(p, n, 2) - 0.5f, chance(p, n, 3) - 0.5f} * jitter;
+                    if (!v->contains(p.position)) continue;
+                    if (pts.size() == kMaxProceduralPoints) {
+                        error(
+                            n.id, "spacing",
+                            std::format("the volume holds more than {} points at spacing {}", kMaxProceduralPoints, s));
+                        return {};
+                    }
+                    pts.push_back(p);
+                }
+        return pts;
+    }
+
     Points spline_points(const GraphNode& n) {
         const ProceduralSpline* sp = spline(n);
         if (!sp) return {};
@@ -1112,6 +1250,7 @@ private:
     std::vector<std::uint32_t> order_;                                   // dependency order (plan)
     std::map<std::pair<std::uint32_t, std::size_t>, std::size_t> reads_; // links still to read each output
     std::unordered_map<std::string, std::optional<ProceduralSpline>> splines_;
+    std::unordered_map<std::string, std::optional<Volume>> volumes_;
 };
 
 } // namespace
@@ -1142,6 +1281,10 @@ std::vector<std::string> names_read(const ScriptGraph& graph, bool (*reads)(std:
 
 std::vector<std::string> procedural_graph_spline_names(const ScriptGraph& graph) {
     return names_read(graph, [](std::string_view type) { return type.starts_with("pcg.spline_"); }, "spline");
+}
+
+std::vector<std::string> procedural_graph_volume_names(const ScriptGraph& graph) {
+    return names_read(graph, [](std::string_view type) { return type.starts_with("pcg.volume_"); }, "volume");
 }
 
 std::vector<std::string> procedural_graph_mesh_names(const ScriptGraph& graph) {

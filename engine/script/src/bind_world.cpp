@@ -113,6 +113,7 @@ int procgen_evaluate(lua_State* L) {
                     return true;
                 };
             if (s) ctx.splines = procgen::scene_spline_lookup(*s); // Spline nodes (ADR-2505)
+            if (s) ctx.volumes = procgen::scene_volume_lookup(*s); // Volume nodes (ADR-2681)
             result = graph::evaluate_procedural_graph(*parsed, ctx);
             if (!result.ok()) error = std::format("procgen.evaluate: '{}': {}", path, result.error_text());
             else if (static_cast<double>(result.points.size()) > limit)

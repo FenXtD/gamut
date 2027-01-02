@@ -28,6 +28,9 @@
 // - Meshes (ADR-2519) come from the caller by name through `ProceduralContext::meshes`: Mesh
 //   Surface scatters points over a named entity's triangles, weighted by area, with the face
 //   normal as each point's normal.
+// - Volumes (ADR-2681) come from the caller by name through `ProceduralContext::volumes`: Volume
+//   Sampler fills a named box or sphere with a world-aligned 3D lattice of points, and Inside
+//   Volume keeps the points within one (a clearing, a cave, a floating island's bounds).
 // - Point sets are limited to kMaxProceduralPoints per node; a node that would make more is an
 //   error rather than an allocation failure.
 #pragma once
@@ -104,11 +107,22 @@ struct ProceduralMesh {
 // Finds the mesh of the entity called `name`; false when there is none.
 using MeshLookup = std::function<bool(std::string_view name, ProceduralMesh& out)>;
 
+// A volume (ADR-2681): the unit cube centred on the origin (-0.5 to 0.5 on each axis), or the
+// sphere inscribed in it, moved into world space by `to_world` (which may rotate, scale unevenly
+// and shear it into any parallelepiped or ellipsoid).
+struct ProceduralVolume {
+    math::Mat4 to_world{};
+    bool sphere{false};
+};
+// Finds the volume called `name`; false when there is none.
+using VolumeLookup = std::function<bool(std::string_view name, ProceduralVolume& out)>;
+
 struct ProceduralContext {
     std::uint32_t seed{0};
     SurfaceSampler surface;
     SplineLookup splines;
     MeshLookup meshes;
+    VolumeLookup volumes; // ADR-2681
 };
 
 // True when the graph has a node that reads a spline (a caller can skip rebuilding other graphs
@@ -121,6 +135,8 @@ struct ProceduralContext {
 // (ADR-2680).
 [[nodiscard]] std::vector<std::string> procedural_graph_spline_names(const ScriptGraph& graph);
 [[nodiscard]] std::vector<std::string> procedural_graph_mesh_names(const ScriptGraph& graph);
+// The volume entity names the graph's Volume Sampler and Inside Volume nodes read (ADR-2681).
+[[nodiscard]] std::vector<std::string> procedural_graph_volume_names(const ScriptGraph& graph);
 
 [[nodiscard]] ProceduralResult evaluate_procedural_graph(const ScriptGraph& graph, const ProceduralContext& context = {});
 // The errors and warnings evaluation would report, without making any points.

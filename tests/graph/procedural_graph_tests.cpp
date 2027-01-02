@@ -895,3 +895,171 @@ TEST_CASE(
     for (std::size_t i = 0; i < fr.points.size(); ++i)
         CHECK(again.points[i].seed == fr.points[i].seed);
 }
+
+namespace {
+
+// "crate": a 4.5 x 2.5 x 6.5 box at the origin; "ball": a sphere 10.5 across at (0, 20, 0);
+// "turned": a 10 x 2 x 2 box yawed 45 degrees; "flat": a box with a zero height.
+graph::VolumeLookup test_volumes(Vec3 crate_offset = {}, int* lookups = nullptr) {
+    return [crate_offset, lookups](std::string_view name, graph::ProceduralVolume& out) {
+        if (lookups) ++*lookups;
+        if (name == "crate")
+            out = {math::Mat4::trs(crate_offset, {}, {4.5f, 2.5f, 6.5f}), false};
+        else if (name == "ball")
+            out = {math::Mat4::trs({0, 20, 0}, {}, Vec3{10.5f}), true};
+        else if (name == "turned")
+            out = {math::Mat4::trs({}, math::Quat::axis_angle({0, 1, 0}, math::kPi * 0.25f), {10, 2, 2}), false};
+        else if (name == "flat")
+            out = {math::Mat4::scale({5, 0, 5}), false};
+        else
+            return false;
+        return true;
+    };
+}
+
+} // namespace
+
+TEST_CASE(
+    "pcg: Volume Sampler fills boxes and spheres on a world lattice whose seeds survive moving the volume (ADR-2681)") {
+    ScriptGraph g = procedural();
+    const std::uint32_t s = g.add_node("pcg.volume_sample");
+    g.node(s)->inputs.set("volume", Value(std::string("crate")));
+    output_from(g, s);
+    CHECK(graph::procedural_graph_volume_names(g) == std::vector<std::string>{"crate"});
+    CHECK(graph::procedural_graph_volume_names(procedural()).empty());
+    graph::ProceduralContext ctx;
+    ctx.volumes = test_volumes();
+    auto r = graph::evaluate_procedural_graph(g, ctx);
+    REQUIRE_MESSAGE(r.ok(), r.error_text());
+    // x -2..2, y -1..1, z -3..3 at 1 m.
+    REQUIRE(r.points.size() == 5u * 3u * 7u);
+    std::set<std::uint32_t> seeds;
+    for (const auto& p : r.points) {
+        CHECK(p.position.x == std::round(p.position.x));
+        CHECK(std::abs(p.position.y) <= 1.0f);
+        seeds.insert(p.seed);
+    }
+    CHECK(seeds.size() == r.points.size());
+
+    // Moving the crate 1 m along X keeps every lattice point it still covers, with the same seed.
+    graph::ProceduralContext moved = ctx;
+    moved.volumes = test_volumes({1, 0, 0});
+    const auto m = graph::evaluate_procedural_graph(g, moved);
+    REQUIRE_MESSAGE(m.ok(), m.error_text());
+    REQUIRE(m.points.size() == r.points.size());
+    std::size_t shared = 0;
+    for (const auto& p : m.points)
+        for (const auto& q : r.points)
+            if (math::length(p.position - q.position) < 1e-4f) {
+                CHECK(p.seed == q.seed);
+                ++shared;
+            }
+    CHECK(shared == 4u * 3u * 7u);
+
+    // A sphere keeps exactly the lattice points within its radius.
+    g.node(s)->inputs.set("volume", Value(std::string("ball")));
+    r = graph::evaluate_procedural_graph(g, ctx);
+    REQUIRE_MESSAGE(r.ok(), r.error_text());
+    std::size_t expected = 0;
+    for (int x = -6; x <= 6; ++x)
+        for (int y = -6; y <= 6; ++y)
+            for (int z = -6; z <= 6; ++z)
+                expected += (x * x + y * y + z * z) * 4 <= 10 * 10 + 10 + 1 ? 1 : 0; // r = 5.25
+    CHECK(r.points.size() == expected);
+    for (const auto& p : r.points)
+        CHECK(math::length(p.position - Vec3{0, 20, 0}) <= 5.25f + 1e-4f);
+
+    // A rotated box: every point lies within it in the box's own frame.
+    g.node(s)->inputs.set("volume", Value(std::string("turned")));
+    r = graph::evaluate_procedural_graph(g, ctx);
+    REQUIRE_MESSAGE(r.ok(), r.error_text());
+    REQUIRE(r.points.size() > 20u);
+    const float c = std::cos(math::kPi * 0.25f);
+    for (const auto& p : r.points) {
+        const float along = (p.position.x - p.position.z) * c, across = (p.position.x + p.position.z) * c;
+        CHECK(std::abs(along) <= 5.0f + 1e-4f);
+        CHECK(std::abs(across) <= 1.0f + 1e-4f);
+        CHECK(std::abs(p.position.y) <= 1.0f);
+    }
+
+    // Jitter moves points off the lattice, keeps them inside, and is deterministic.
+    g.node(s)->inputs.set("volume", Value(std::string("crate")));
+    g.node(s)->inputs.set("jitter", Value(0.8));
+    r = graph::evaluate_procedural_graph(g, ctx);
+    REQUIRE_MESSAGE(r.ok(), r.error_text());
+    CHECK(r.points.size() <= 105u);
+    CHECK(r.points.size() > 20u);
+    bool off_lattice = false;
+    for (const auto& p : r.points) {
+        off_lattice = off_lattice || p.position.x != std::round(p.position.x);
+        CHECK(std::abs(p.position.x) <= 2.25f);
+        CHECK(std::abs(p.position.y) <= 1.25f);
+        CHECK(std::abs(p.position.z) <= 3.25f);
+    }
+    CHECK(off_lattice);
+    const auto again = graph::evaluate_procedural_graph(g, ctx);
+    REQUIRE(again.points.size() == r.points.size());
+    for (std::size_t i = 0; i < r.points.size(); ++i)
+        CHECK(again.points[i].position == r.points[i].position);
+}
+
+TEST_CASE("pcg: Inside Volume splits points in 3D, and volume nodes diagnose names, sizes and limits (ADR-2681)") {
+    ScriptGraph g = procedural();
+    const std::uint32_t grid = g.add_node("pcg.grid");
+    g.node(grid)->inputs.set("count_x", Value(20.0));
+    g.node(grid)->inputs.set("count_z", Value(20.0));
+    g.node(grid)->inputs.set("spacing", Value(1.0)); // -9.5 .. 9.5
+    const std::uint32_t in = g.add_node("pcg.volume_filter");
+    g.node(in)->inputs.set("volume", Value(std::string("crate")));
+    REQUIRE(g.connect(grid, "points", in, "points"));
+    const std::uint32_t out = output_from(g, in, "inside");
+    int lookups = 0;
+    graph::ProceduralContext ctx;
+    ctx.volumes = test_volumes({}, &lookups);
+    auto r = graph::evaluate_procedural_graph(g, ctx);
+    REQUIRE_MESSAGE(r.ok(), r.error_text());
+    CHECK(r.points.size() == 4u * 6u); // x +-0.5, +-1.5; z up to +-2.5
+    CHECK(lookups == 1);
+    // The sphere sits 20 m up: nothing on the ground is inside it.
+    g.node(in)->inputs.set("volume", Value(std::string("ball")));
+    r = graph::evaluate_procedural_graph(g, ctx);
+    REQUIRE_MESSAGE(r.ok(), r.error_text());
+    CHECK(r.points.empty());
+    g.links.erase(std::remove_if(g.links.begin(), g.links.end(), [&](const auto& l) { return l.to_node == out; }),
+                  g.links.end());
+    REQUIRE(g.connect(in, "outside", out, "points"));
+    r = graph::evaluate_procedural_graph(g, ctx);
+    CHECK(r.points.size() == 400u);
+
+    // Missing volumes, no lookup and a flat volume are errors naming the problem.
+    g.node(in)->inputs.set("volume", Value(std::string("shed")));
+    r = graph::evaluate_procedural_graph(g, ctx);
+    CHECK(r.error_text().find("no volume named 'shed'") != std::string::npos);
+    r = graph::evaluate_procedural_graph(g, graph::ProceduralContext{});
+    CHECK(r.error_text().find("no volumes are available") != std::string::npos);
+    g.node(in)->inputs.set("volume", Value(std::string("flat")));
+    r = graph::evaluate_procedural_graph(g, ctx);
+    CHECK(r.error_text().find("has no size") != std::string::npos);
+    g.node(in)->inputs.set("volume", Value(std::string()));
+    CHECK(errors_in(graph::validate_procedural_graph(g)));
+
+    // Sampler literals are validated, and a fine spacing is refused before it allocates.
+    ScriptGraph h = procedural();
+    const std::uint32_t s = h.add_node("pcg.volume_sample");
+    h.node(s)->inputs.set("volume", Value(std::string("ball")));
+    output_from(h, s);
+    CHECK_FALSE(errors_in(graph::validate_procedural_graph(h)));
+    h.node(s)->inputs.set("spacing", Value(0.0));
+    CHECK(errors_in(graph::validate_procedural_graph(h)));
+    h.node(s)->inputs.set("spacing", Value(1.0));
+    h.node(s)->inputs.set("jitter", Value(1.5));
+    CHECK(errors_in(graph::validate_procedural_graph(h)));
+    h.node(s)->inputs.set("jitter", Value(0.0));
+    h.node(s)->inputs.set("spacing", Value(0.01));
+    r = graph::evaluate_procedural_graph(h, ctx);
+    CHECK_FALSE(r.ok());
+    CHECK(r.error_text().find("point limit") != std::string::npos);
+    h.node(s)->inputs.set("spacing", Value(1e-30));
+    r = graph::evaluate_procedural_graph(h, ctx);
+    CHECK_FALSE(r.ok());
+}

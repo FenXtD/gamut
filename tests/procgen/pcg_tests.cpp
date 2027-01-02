@@ -531,3 +531,91 @@ TEST_CASE("pcg: graphs rebuild only for edits to the splines and meshes they nam
     CHECK(s.children(owners.at("rock.vpcg")).empty());
     CHECK(s.children(owners.at("hull.vpcg")).size() == 4);
 }
+
+TEST_CASE("pcg: Procedural Volume components feed Volume Sampler, save with the scene, and rebuild only their readers "
+          "(ADR-2681)") {
+    const auto fill = [](const char* volume) {
+        graph::ScriptGraph g;
+        g.domain = GraphDomain::Procedural;
+        const std::uint32_t s = g.add_node("pcg.volume_sample");
+        g.node(s)->inputs.set("volume", Value(std::string(volume)));
+        g.node(s)->inputs.set("spacing", Value(2.0));
+        const std::uint32_t out = g.add_node(std::string(graph::kProceduralOutputNode));
+        REQUIRE(g.connect(s, "points", out, "points"));
+        return g;
+    };
+    const std::map<std::string, graph::ScriptGraph> graphs{{"cloud.vpcg", fill("Cloud")}, {"orb.vpcg", fill("Orb")}};
+    procgen::ProceduralGraphSettings settings;
+    settings.loader = [&](std::string_view path) -> Result<std::string> {
+        return graph::serialize_graph(graphs.at(std::string(path)));
+    };
+    procgen::ProceduralGraphSystem sys(settings);
+    scene::Scene s;
+    const Entity cloud = s.create("Cloud");
+    auto& box = s.world().add<procgen::ProceduralVolumeComponent>(cloud);
+    box.size = {9, 1, 9}; // x, z -4..4 every 2 m, y 0: 25 points
+    s.world().get<scene::Transform>(cloud)->position = {100, 0, 0};
+    const Entity orb = s.create("Orb");
+    auto& ball = s.world().add<procgen::ProceduralVolumeComponent>(orb);
+    ball.shape = procgen::ProceduralVolumeShape::Sphere;
+    ball.size = {4.5f, 4.5f, 4.5f}; // r 2.25: the 7 lattice points at 0 and +-2 on one axis
+    std::map<std::string, Entity> owners;
+    for (const auto& [path, g] : graphs) {
+        const Entity o = s.create(path);
+        auto& c = s.world().add<procgen::ProceduralGraphComponent>(o);
+        c.graph = path;
+        c.project = false;
+        owners[path] = o;
+    }
+    CHECK(sys.update(s) == 2);
+    CHECK(sys.stats().failed == 0);
+    CHECK(s.children(owners.at("cloud.vpcg")).size() == 25);
+    CHECK(s.children(owners.at("orb.vpcg")).size() == 7);
+    for (const Entity p : s.children(owners.at("cloud.vpcg")))
+        CHECK(std::abs(s.world_matrix(p).transform_point({}).x - 100.0f) <= 4.0f);
+    CHECK(sys.update(s) == 0);
+
+    // Moving and stretching the cloud rebuilds the cloud's graph only.
+    const std::vector<std::string> orb_only{"Orb"};
+    const std::uint64_t orb_rev = procgen::scene_volume_revision(s, orb_only);
+    const std::uint64_t all_rev = procgen::scene_volume_revision(s);
+    s.world().get<scene::Transform>(cloud)->scale = {2, 1, 1};
+    CHECK(procgen::scene_volume_revision(s) != all_rev);
+    CHECK(procgen::scene_volume_revision(s, orb_only) == orb_rev);
+    CHECK(sys.update(s) == 1);
+    CHECK(s.children(owners.at("cloud.vpcg")).size() == 9u * 5u); // x -8..8
+    CHECK(sys.update(s) == 0);
+    // Changing the orb's shape rebuilds the orb's graph: a box of the same size keeps 27 points.
+    s.world().get<procgen::ProceduralVolumeComponent>(orb)->shape = procgen::ProceduralVolumeShape::Box;
+    CHECK(sys.update(s) == 1);
+    CHECK(s.children(owners.at("orb.vpcg")).size() == 27);
+    // A volume with no size fails its graph with a warning rather than spawning anything.
+    s.world().get<procgen::ProceduralVolumeComponent>(orb)->size = {4, 0, 4};
+    CHECK(sys.update(s) == 1);
+    CHECK(sys.stats().failed == 1);
+    CHECK(s.children(owners.at("orb.vpcg")).empty());
+
+    // The component saves and loads with the scene; the spawned points do not.
+    s.world().get<procgen::ProceduralVolumeComponent>(orb)->shape = procgen::ProceduralVolumeShape::Sphere;
+    s.world().get<procgen::ProceduralVolumeComponent>(orb)->size = {3, 5, 7};
+    scene::Scene copy;
+    REQUIRE(copy.load(s.save()));
+    const Entity loaded = copy.find_by_name("Orb");
+    REQUIRE(loaded != scene::kNullEntity);
+    const auto* v = copy.world().get<procgen::ProceduralVolumeComponent>(loaded);
+    REQUIRE(v);
+    CHECK(v->shape == procgen::ProceduralVolumeShape::Sphere);
+    CHECK(v->size == Vec3{3, 5, 7});
+    CHECK(copy.children(copy.find_by_name("orb.vpcg")).empty());
+
+    // A transient entity (a spawned point) is not a volume, and unknown names are not found.
+    graph::ProceduralVolume out;
+    const auto lookup = procgen::scene_volume_lookup(s);
+    CHECK(lookup("Orb", out));
+    CHECK(out.sphere);
+    CHECK_FALSE(lookup("Nowhere", out));
+    const Entity ghost = s.create("Ghost");
+    s.world().add<procgen::ProceduralVolumeComponent>(ghost);
+    s.world().add<scene::TransientComponent>(ghost);
+    CHECK_FALSE(lookup("Ghost", out));
+}

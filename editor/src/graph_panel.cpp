@@ -428,6 +428,7 @@ Result<std::uint32_t> Editor::generate_procedural_graph(std::uint32_t seed) {
     ctx.seed = seed;
     ctx.surface = procedural_graph_settings().surface(s); // the terrain; none: points keep their height
     ctx.splines = procgen::scene_spline_lookup(s);        // Spline nodes name Spline entities (ADR-2505)
+    ctx.volumes = procgen::scene_volume_lookup(s);        // Volume nodes name Procedural Volume entities (ADR-2681)
     const graph::ProceduralResult result = graph::evaluate_procedural_graph(graph_, ctx);
     if (!result.ok()) return make_error(ErrorCode::InvalidArgument, result.error_text());
     clear_procedural_preview();
