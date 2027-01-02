@@ -640,11 +640,20 @@ shade as one mass, and short cards end in the atlas's staggered tips. Review ren
 Since ADR-0638 the groom is parametric. `HairOptions::style` takes twelve styles (`Crop`,
 `SidePart`, `Bob`, `Long`, `Buzz`, `SlickBack`, `Curly`, `Afro`, `Wavy`, `Ponytail`, `Pixie` or
 `None`) and `HairOptions::shape` (a `HairShape`, also `Look::hair`) adjusts any of them with 20
-controls (21 in all) listed by `mimic::hair_controls()`: length per region (`top`, `fringe`, `sides`, `back`,
+controls (24 in all since ADR-2650) listed by `mimic::hair_controls()`: length per region (`top`, `fringe`, `sides`, `back`,
 `fade`), combing (`part`, `sweep`, `volume`, `gravity`, and `frame` to bring side hair forward round the face), texture (`curl`, `curl_size`,
 `frizz`, `width`), hairline (`hairline`, `recession`, `crown`) and colour (`grey`, `roots`, `tips`).
 A negative `sweep` combs forward into bangs cut above the eyes. In `.gbody` files they are
 `hair.<control> value`.
+
+Tied hair (ADR-2650): `tie_height` moves a `Ponytail` tie from the nape (-1) through above the
+occiput (0) to high on the crown (1); `tie_part` (0..1) parts the top at `part` and sweeps it out
+to the sides before it is gathered, instead of combing it straight back; `loose` (0..1) leaves a
+share of the temple and sideburn locks hanging free beside the cheeks. The tail stands off the
+skull by 20 mm + 15 mm x `volume`, ramped in over the 40 mm after the tie, and its bunch radius is
+9 mm + 11 mm x `volume`, so the default ponytail no longer lies flat down the back of the head.
+The reference-sheet look is `groom=tie_height:0.8,tie_part:1,loose:1,volume:0.5,wisp:0.6`. The
+controls only act on tied styles; every other style is unchanged.
 
 Facial hair: `mimic::add_beard(body, {.style = mimic::BeardStyle::Full})` grows a moustache, goatee,
 chin strap, short, full or long beard (`BeardShape`: `length`, `density`, `moustache`, `cheeks`,

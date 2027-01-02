@@ -165,6 +165,12 @@ struct HairShape {
     float bang_side{0.0f}; // -1 .. 1: forward-swept bangs fall toward the character's right / left,
                            // longer on that side (ADR-0672)
     float tuck{0.0f};      // -1 .. 1: hair tucked behind the character's right / left ear (ADR-0672)
+    // Tied hair (ADR-2650), used by the ponytail: where the tie sits, how strongly the hair on the
+    // top parts at `part` before it is combed back, and how much of the front hairline is left out
+    // of the tie as loose face-framing locks.
+    float tie_height{0.0f}; // -1 at the nape .. 0 above the occiput .. 1 high on the crown
+    float tie_part{0.0f};   // 0 combed straight back .. 1 parted at `part`, sweeping out to the sides
+    float loose{0.0f};      // 0 .. 1: share of the temple and sideburn locks left hanging free
     // Texture.
     float curl{0.0f};      // 0 straight .. 1 tight: wave / curl amplitude
     float curl_size{1.0f}; // 0.3 .. 3: curl wavelength and radius

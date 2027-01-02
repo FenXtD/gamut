@@ -8,7 +8,7 @@ is better general reconstruction, not a model tuned to this one person.
 
 ## Benchmark measures
 
-`tools/anatomy/benchmark/reference_sheet/likeness_bench.py` (ADR-2625) renders a design with
+`tools/anatomy/benchmark/reference_sheet/likeness_bench.py` (ADR-2631) renders a design with
 `mimic_look` and reports:
 
 - Identity: ArcFace cosine similarity (insightface `buffalo_l`) to the front portrait and the
@@ -21,12 +21,12 @@ is better general reconstruction, not a model tuned to this one person.
   own. MediaPipe's face prior fits a generic mesh to both images, so a render of an obviously
   different face scored 1.77 % of eye spacing.
 
-## Baseline (2027-01-02, before ADR-2625)
+## Baseline (2027-01-02, before ADR-2631)
 
 | Design | Identity vs front | Notes |
 |---|---|---|
 | `photo_fit` from `average_female` (MHR head 20 + face shapes) | 0.056 | landmark RMS 2.97 % |
-| same, with 60 GNM head components (ADR-2625) | 0.052 | landmark RMS 2.76 % |
+| same, with 60 GNM head components (ADR-2631) | 0.052 | landmark RMS 2.76 % |
 
 The landmark fit reaches a low landmark error, yet the identity model reads it as a different
 person. Measured proportions of that fit against the reference: eye opening 0.132 against 0.170
@@ -38,19 +38,43 @@ person. Measured proportions of that fit against the reference: eye opening 0.13
 1. Face identity. A landmark fit does not produce the person. The rendered face reads as wider and
    fleshier (full cheeks and jowls) than the reference's narrow oval, and its eyes are smaller,
    with no visible upper-lid crease. The nose has a wide, round tip and visible nostrils; the
-   reference nose is narrow. The lips are wide and flat. ADR-2625 adds identity-driven refinement;
+   reference nose is narrow. The lips are wide and flat. ADR-2631 adds identity-driven refinement;
    see the results table once it lands.
 2. Body proportions. `average_female` is much heavier than the reference (wider waist, thicker
    arms and thighs) and has a larger head relative to the body. The reference is about 7.5 heads
    tall, with long legs. There is no silhouette fit to the four body views yet.
-3. Hair. `hair=ponytail` renders as a dense helmet cap with a hard hairline. There are no
-   face-framing loose strands, no ponytail volume comparable to the reference, and no centre
-   parting. Cards do not yet read as individual strands at portrait distance.
+3. Hair. Since ADR-2650 `hair=ponytail` takes `tie_height`, `tie_part` and `loose`, the tail
+   stands off the skull, and `groom=tie_height:0.8,tie_part:1,loose:1,volume:0.5,wisp:0.6` gives
+   a high, parted ponytail with face-framing locks. Still wrong: the hairline is hard, the cards
+   read as ribbons rather than strands at portrait distance, and in profile the loose locks cross
+   in front of the cheek.
 4. Skin and eye appearance. Default skin is warmer and more saturated than the reference's pale,
    pink-neutral skin. The iris is lighter amber against a dark brown, and the lashes are sparse.
 5. Clothing (ADR-2631). Camisole, pleats, tartan and laced sneakers now exist, but the pleats are
    not simulated, a crease remains under the bust, and soles do not lift the body.
 6. Creator. There is no wardrobe card, and no likeness or benchmark view in the Studio.
+
+## Images
+
+Renders are dated and regenerated from the commands in the ADRs they cite; none is touched up by
+hand. The left column of each likeness image is the reference sheet.
+
+- 2027-01-02, ADR-2650: reference front and profile, the ponytail before ADR-2650, and the tied
+  groom `tie_height:0.8,tie_part:1,loose:1,volume:0.5,wisp:0.6`.
+
+  ![Tied hair before and after](images/mimic/likeness/tied_hair_before_after.jpg)
+
+- 2027-01-02, face status: the reference, the landmark `photo_fit`, the same fit with `eye_open 1`,
+  and the ArcFace CMA-ES result. The ArcFace result scores higher but looks less like her (it
+  games the metric with full cheeks and narrow eyes), so it is not used.
+
+  ![Face status](images/mimic/likeness/face_status_2027-01-02.jpg)
+
+- 2027-01-02, ADR-2631: the `summer` outfit on `average_female` (untextured review render; the
+  tartan is a texture and does not show). It shows the body gap: the preset is much heavier than
+  the reference.
+
+  ![Summer outfit](images/mimic/likeness/summer_outfit_average_female_2027-01-02.jpg)
 
 ## How to reproduce
 

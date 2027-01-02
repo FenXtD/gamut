@@ -799,6 +799,10 @@ std::span<const HairControlInfo> hair_controls() noexcept {
         {"tips", "Tips (darker / lighter)", "Colour", -1.0f, 1.0f, 0.0f, &HairShape::tips},
         {"shine", "Shine (matte / glossy)", "Colour", -1.0f, 1.0f, 0.0f, &HairShape::shine}, // ADR-0777
         {"strands", "Strand bundles", "Texture", 0.0f, 1.0f, 0.0f, &HairShape::strands},      // ADR-0780
+        // ADR-2650: tied hair.
+        {"tie_height", "Tie height (nape / crown)", "Combing", -1.0f, 1.0f, 0.0f, &HairShape::tie_height},
+        {"tie_part", "Parting in tied hair", "Combing", 0.0f, 1.0f, 0.0f, &HairShape::tie_part},
+        {"loose", "Loose face-framing locks", "Combing", 0.0f, 1.0f, 0.0f, &HairShape::loose},
         // ADR-1800: dye overrides.
         {"ombre", "Ombre", "Dye", 0.0f, 1.0f, 0.0f, &HairShape::ombre},
         {"ombre_shift", "Ombre position (roots / ends)", "Dye", 0.0f, 1.0f, 0.5f, &HairShape::ombre_shift},
@@ -932,6 +936,8 @@ bool grow_cards(const Body& body, const HairOptions& options, Grown& grown_out) 
     const float hug = std::clamp(st.hug * (1.0f - 0.35f * std::max(g.volume, 0.0f)) + 0.15f * std::max(-g.volume, 0.0f), 0.0f, 1.0f);
     const float sweep = std::clamp(st.sweep + g.sweep, -1.0f, 1.0f);
     const float frame = std::clamp(st.frame + g.frame, -1.0f, 1.0f);
+    const float tie_part = st.flow == Flow::Tie ? std::clamp(g.tie_part, 0.0f, 1.0f) : 0.0f;
+    const float loose = st.flow == Flow::Tie ? std::clamp(g.loose, 0.0f, 1.0f) : 0.0f;
     // Gravity (ADR-0684): straight down unless the body grows its hair for a pose.
     const Vec3 down = unit_or(Vec3{options.down[0], options.down[1], options.down[2]}, Vec3{0, -1, 0});
     const std::vector<float> mask = scalp_mask_for(body, g); // the hairline follows the groom
@@ -962,7 +968,10 @@ bool grow_cards(const Body& body, const HairOptions& options, Grown& grown_out) 
     // Ponytail tie: on the back of the skull above the occiput, a few mm off the scalp.
     Vec3 tie_q{0, 0, -1e9f};
     if (st.flow == Flow::Tie) {
-        const Vec3 dir = unit_or(Vec3{0, 0.45f, -1}, Vec3{0, 0, -1});
+        // ADR-2650: tie_height raises the tie toward the crown (+1, about 57 degrees above level
+        // from the head centre) or lowers it to the nape (-1).
+        const float th = std::clamp(g.tie_height, -1.0f, 1.0f);
+        const Vec3 dir = unit_or(Vec3{0, 0.45f + (th > 0 ? 1.1f : 0.55f) * th, -1}, Vec3{0, 0, -1});
         // March in from outside (the field is only signed near the skin, so never start inside).
         Vec3 p = centre + dir * (200.0f * mm);
         for (int i = 0; i < 800 && sdf.sample(p) > 2.0f * mm; ++i) p = p - dir * (0.5f * mm);
@@ -1049,6 +1058,16 @@ bool grow_cards(const Body& body, const HairOptions& options, Grown& grown_out) 
             // (bangs), back slicks it toward the crown.
             const auto flow_at = [&](Vec3 q, Vec3 n) {
                 Vec3 c = comb(st.flow, st, q, n, tie_q);
+                if (st.flow == Flow::Tie && tie_part > 0) {
+                    // ADR-2650: a parting in tied hair. In front of the crown the top first sweeps
+                    // out from the parting toward the temples, then turns back to the tie, so the
+                    // hair lies in two soft wings instead of being dragged straight back.
+                    const float dp = q.x - st.part_x;
+                    const float front = smooth(-55.0f, 5.0f, q.z) * smooth(0.15f, 0.5f, n.y);
+                    const float near = 1.0f - smooth(8.0f, 55.0f, std::abs(dp));
+                    const float pw = tie_part * front * (0.35f + 0.65f * near);
+                    if (pw > 0) c = unit_or(c + Vec3{dp >= 0 ? 1.0f : -1.0f, -0.25f, 0.1f} * (1.6f * pw), c);
+                }
                 if (sweep != 0 && st.flow != Flow::Tie) {
                     const float topw = smooth(0.1f, 0.6f, n.y);
                     // Forward: the whole front of the scalp, forehead-facing roots included
@@ -1097,13 +1116,36 @@ bool grow_cards(const Body& body, const HairOptions& options, Grown& grown_out) 
                     lift *= 1.0f - 0.5f * on * (1.0f - std::abs(dp) / reach);
                 }
             }
+            // ADR-2650: loose locks. Tied hair leaves some temple and sideburn locks out of the tie:
+            // picked by where they root (no random draws, so other grooms keep their strands), they
+            // fall free in front of the ears instead, shorter and finer than the gathered hair.
+            bool free_lock = false;
+            float free_len = 1.0f;
+            if (loose > 0) {
+                const Vec3 lq = (root - F.eyes) / mm;
+                const float beside = smooth(30.0f, 46.0f, std::abs(lq.x)), front = smooth(-45.0f, -22.0f, lq.z),
+                            low = smooth(70.0f, 40.0f, lq.y);
+                const auto hx = [](std::uint32_t x) {
+                    x ^= x >> 16, x *= 0x7feb352du, x ^= x >> 15, x *= 0x846ca68bu, x ^= x >> 16;
+                    return float(x >> 8) / float(1u << 24);
+                };
+                const auto cell = [](float c4) { return std::uint32_t(std::int32_t(std::floor(c4 / 4.0f)) + 4096); };
+                const std::uint32_t key0 = cell(lq.x) * 73856093u ^ cell(lq.y) * 19349663u ^ cell(lq.z) * 83492791u ^
+                                           std::uint32_t(layer) * 2246822519u ^ options.seed * 2654435761u;
+                free_lock = layer > 0 && hx(key0) < loose * beside * front * low * 0.5f; // outer layers: the inner one keeps the coverage
+                free_len = 0.3f + 0.28f * hx(key0 ^ 0x5bd1e995u);
+            }
             const float region = region_length(root);
             const float rnd_len = (1.0f - 0.18f * frand(rs)) * (1.0f - 0.45f * g.layers * frand(rs));
-            const float len = length * region * (layer == 0 ? 0.88f : 1.0f) * rnd_len * (0.55f + 0.45f * m) * mm;
+            const float len = length * region * (layer == 0 ? 0.88f : 1.0f) * rnd_len * (0.55f + 0.45f * m) * (free_lock ? free_len : 1.0f) * mm;
             const float cut_scale = std::clamp(options.length_scale, 0.3f, 2.0f) * region * (1.0f - 0.35f * g.layers * frand(rs));
             const int S = std::max(st.segments * 2, curl > 0 ? int(std::ceil(len / mm / std::max(curl_wave, 4.0f) * 10.0f)) : 0);
             const float ds = len / float(std::min(S, 160));
             const int steps = std::min(S, 160);
+            if (free_lock) {
+                const Vec3 fall{0.12f * (root.x > F.eyes.x ? 1.0f : -1.0f), -1.0f, 0.3f};
+                c = unit_or(fall - nrm * math::dot(fall, nrm), c);
+            }
             Vec3 dir = unit_or(c * std::cos(lift) + nrm * std::sin(lift), c);
             std::vector<Vec3> pts{root - nrm * (0.8f * mm)};
             Vec3 p = root;
@@ -1136,17 +1178,19 @@ bool grow_cards(const Body& body, const HairOptions& options, Grown& grown_out) 
                 float flow_w = 0.35f * (1 - along);
                 float grav = gravity * (0.4f + along);
                 float hold = hug;
-                if (st.flow == Flow::Tie && !tied) flow_w = 0.9f, grav = 0.0f;
+                if (st.flow == Flow::Tie && !tied && !free_lock) flow_w = 0.9f, grav = 0.0f;
+                if (free_lock) grav = 0.22f * (0.4f + along), hold = 0.5f; // falls like a long cut
                 if (tied) flow_w = 0.0f, grav = 0.3f, hold = 0.0f;
-                Vec3 flow = flow_at((p - F.eyes) / mm, gr);
+                Vec3 flow = free_lock ? Vec3{0.12f * (p.x > F.eyes.x ? 1.0f : -1.0f), -1.0f, 0.3f} : flow_at((p - F.eyes) / mm, gr);
                 flow = unit_or(flow - gr * math::dot(flow, gr), flow);
                 // Face framing (ADR-0640): beside the face and below the brows, side hair is steered
                 // forward and slightly in, so it falls round the cheeks (or back behind the ears).
                 Vec3 frame_v{0, 0, 0};
-                if (frame != 0 && !tied) {
+                const float frame_k = free_lock ? std::max(frame, 0.25f) : frame;
+                if (frame_k != 0 && !tied) {
                     const Vec3 fq = (p - F.eyes) / mm;
                     const float wf = smooth(15.0f, -10.0f, fq.y) * smooth(30.0f, 50.0f, std::abs(fq.x)) * smooth(-95.0f, -55.0f, fq.z);
-                    frame_v = (frame > 0 ? Vec3{-0.35f * (fq.x > 0 ? 1.0f : -1.0f), 0, 1} : Vec3{0, 0, -1}) * (0.35f * std::abs(frame) * wf);
+                    frame_v = (frame_k > 0 ? Vec3{-0.35f * (fq.x > 0 ? 1.0f : -1.0f), 0, 1} : Vec3{0, 0, -1}) * (0.35f * std::abs(frame_k) * wf);
                     // A tucked side (ADR-0672) is not framed forward.
                     if (tuck_w > 0 && frame > 0 && tuck_s * fq.x > 0) frame_v = frame_v * (1.0f - tuck_w);
                 }
@@ -1162,7 +1206,13 @@ bool grow_cards(const Body& body, const HairOptions& options, Grown& grown_out) 
                     if (tw > 0) n.z += ((behind - nq.z) * mm) * std::min(1.0f, 0.9f * tw);
                 }
                 const float d = sdf.sample(n);
-                if (d < shell) n = n + sdf.grad(n) * (shell - d);
+                // ADR-2650: a gathered tail is springy and stands off the back of the head (about
+                // 20 mm, more with volume) instead of draping down the skull.
+                // It grows in over the first 40 mm past the band, so the tail leaves the tie along
+                // its own direction rather than being shoved off the scalp there.
+                const float stand = tied ? smooth(0.0f, 40.0f * mm, math::length(n - tie_w)) : 0.0f;
+                const float shell_n = shell + (20.0f + 15.0f * std::max(g.volume, 0.0f)) * mm * stand;
+                if (d < shell_n) n = n + sdf.grad(n) * (shell_n - d);
                 else if (hold > 0 && d < shell + 14.0f * mm) {
                     // Hair hugs the skull but hangs free below the occiput (it does not follow the nape).
                     const float skull = smooth(-75.0f, -35.0f, (n.y - F.eyes.y) / mm);
@@ -1173,14 +1223,17 @@ bool grow_cards(const Body& body, const HairOptions& options, Grown& grown_out) 
                 const bool at_tie = math::length(n - tie_w) < 16.0f * mm ||
                                     (math::length(n - tie_w) < 45.0f * mm && math::dot(tie_w - n, dir) < 0.0f);
                 bool jumped = false;
-                if (st.flow == Flow::Tie && !tied && at_tie) {
+                if (st.flow == Flow::Tie && !tied && !free_lock && at_tie) {
                     // Gathered: through the band, then the tail hangs back and down.
                     // A round bunch (disk across the tail axis), each strand fanning slightly outward.
                     const float ang = 6.2832f * frand(rs), rr = std::sqrt(frand(rs));
                     const Vec3 radial{std::cos(ang), std::sin(ang) * 0.94f, std::sin(ang) * 0.34f};
-                    n = tie_w + radial * (rr * 9.0f * mm);
-                    dir = unit_or(Vec3{0, -0.35f, -1} + radial * (0.35f * rr), dir);
-                    tail_spread = radial * (0.05f * rr);
+                    // ADR-2650: volume makes a fuller tail that springs back off the head before
+                    // it falls (a 9 mm bunch at 0, up to 20 mm at +1).
+                    const float tv = std::max(g.volume, 0.0f);
+                    n = tie_w + radial * (rr * (9.0f + 11.0f * tv) * mm);
+                    dir = unit_or(Vec3{0, -0.35f + 0.3f * tv, -1} + radial * ((0.35f + 0.25f * tv) * rr), dir);
+                    tail_spread = radial * ((0.05f + 0.05f * tv) * rr);
                     tied = true;
                     jumped = true;
                 }
@@ -1251,6 +1304,7 @@ bool grow_cards(const Body& body, const HairOptions& options, Grown& grown_out) 
             card.layer = layer, card.shell = shell, card.dir = dir;
             card.width = st.card_width * g.width * (curl > 0.5f ? 0.8f : 1.0f) * (layer == 2 ? 0.85f : 1.0f) * (0.8f + 0.4f * frand(rs)) * mm * (0.6f + 0.4f * m);
             if (flyaway) card.width *= 0.35f;
+            if (free_lock) card.width *= 0.35f; // ADR-2650: loose locks are finer pieces
             card.variant = int(frand(rs) * kVariants) % kVariants;
             card.vmax = std::clamp(L / (120.0f * mm), 0.35f, 1.0f);
             card.length_mm = L / mm; // short cards use the root end of the atlas
