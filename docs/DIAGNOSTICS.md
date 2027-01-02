@@ -46,7 +46,7 @@ The text report is written inside the crashing process. It is written to avoid a
 
 ## Minidumps
 
-On Linux, `crash::Session` also starts `gamut_crash_handler`, a separate process, next to the game (ADR-2620). The player, the editor and the CLI look for it in their own folder; `GAMUT_CRASH_HANDLER` or `crash::Options::handler` names another path, and `Options::minidumps = false` turns it off. If the executable is missing, the game runs as before with text reports only.
+On Linux, Windows and macOS, `crash::Session` also starts `gamut_crash_handler`, a separate process, next to the game (ADR-2620). The player, the editor and the CLI look for it in their own folder; `GAMUT_CRASH_HANDLER` or `crash::Options::handler` names another path, and `Options::minidumps = false` turns it off. If the executable is missing, the game runs as before with text reports only.
 
 On a fatal signal the game sends the handler one request and waits up to 30 seconds. The handler stops every thread with ptrace and reads the registers at the fault (from the signal's `ucontext_t`), each thread's stack (up to 256 KiB), the loaded modules with their GNU build ids, and `/proc/<pid>/maps`. It writes `crashes/crash-<time>-<pid>-<app>.dmp`, then lets the game continue with its text report, which gets a `minidump:` line. The handler keeps the newest `keep_crashes` dumps. It reads the process from outside, so the dump is still written when the game's heap or the crashing stack is too damaged for the text report.
 
@@ -60,7 +60,7 @@ This prints the exception, threads and modules, then the crashing thread's frame
 
 Minidumps contain stack memory, which can hold user data, so `gamut diagnose` does not include them.
 
-Windows and macOS do not write minidumps yet; they get the text report only.
+On Windows the handler writes the dump with `MiniDumpWriteDump`, both for crashes that reach the unhandled-exception filter and for those the C runtime turns into SIGSEGV, SIGFPE, SIGILL or SIGABRT (ADR-2669). On macOS the handler is the game task's Mach exception port and writes the dump when the exception arrives. Windows frames are symbolised with the release's `.pdb` (llvm-symbolizer) and macOS frames with its `.dSYM` (atos).
 
 ## Diagnostics bundles
 
@@ -105,4 +105,4 @@ Windows frames have no build-id; resolve them with the matching `.pdb` (WinDbg, 
 
 `gamut crash-test segv|abort|terminate|assert` crashes on purpose; `ctest -R gamut_cli_diagnostics` does this in a temporary diagnostics folder and checks the reports and the bundle.
 
-`ctest -R gamut_minidump` (Linux) crashes a probe inside a session with the handler running, then checks that the separate process wrote the dump, that the text report names it, and that `tools/crash/minidump.py` resolves the crashing frames to `crash::trigger`. An independent parser (the `minidump` Python package) reads the same file: architecture, platform, threads, modules and the exception.
+`ctest -R gamut_minidump` (Linux, Windows and macOS; CI runs it on all three) crashes a probe inside a session with the handler running, then checks that the separate process wrote the dump, that the text report names it, and that `tools/crash/minidump.py` resolves the crashing frames to `crash::trigger`. An independent parser (the `minidump` Python package) reads the same file: architecture, platform, threads, modules and the exception.
