@@ -111,6 +111,8 @@ int procgen_evaluate(lua_State* L) {
                     if (!sample) return false;
                     hit.height = sample->height;
                     hit.normal = sample->normal;
+                    hit.layers = sample->layer_weights; // Set Attribute layer source (ADR-2705)
+                    hit.has_layers = true;
                     return true;
                 };
             if (s) ctx.splines = procgen::scene_spline_lookup(*s); // Spline nodes (ADR-2505)

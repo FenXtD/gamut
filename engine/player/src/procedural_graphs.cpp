@@ -23,6 +23,8 @@ procgen::ProceduralGraphSettings game_procedural_graph_settings(const fs::Path& 
             if (!sample) return false;
             hit.height = sample->height;
             hit.normal = sample->normal;
+            hit.layers = sample->layer_weights; // Set Attribute layer source (ADR-2705)
+            hit.has_layers = true;
             return true;
         };
     };

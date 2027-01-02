@@ -264,6 +264,58 @@ TEST_CASE("pcg: a point's random choices survive upstream filtering, so editing 
     (void)out;
 }
 
+// ADR-2705: Set Attribute's layer source reads the paint under each point from the surface.
+TEST_CASE("pcg: Set Attribute reads terrain paint layers") {
+    ScriptGraph g = procedural();
+    const std::uint32_t grid = g.add_node("pcg.grid");
+    g.node(grid)->inputs.set("count_x", Value(10.0));
+    g.node(grid)->inputs.set("count_z", Value(1.0));
+    g.node(grid)->inputs.set("spacing", Value(1.0));
+    const std::uint32_t rock = g.add_node("pcg.set_attribute");
+    g.node(rock)->inputs.set("name", Value("rock"));
+    g.node(rock)->inputs.set("source", Value("layer"));
+    g.node(rock)->inputs.set("layer", Value(3.0));
+    const std::uint32_t keep = g.add_node("pcg.filter_attribute");
+    g.node(keep)->inputs.set("name", Value("rock"));
+    g.node(keep)->inputs.set("min", Value(0.5));
+    g.node(keep)->inputs.set("max", Value(1.0));
+    REQUIRE(g.connect(grid, "points", rock, "points"));
+    REQUIRE(g.connect(rock, "points", keep, "points"));
+    output_from(g, keep, "inside");
+    graph::ProceduralContext ctx;
+    // Layer 3 fades in along +X: 0 at x = -4.5, 1 at x = 4.5; off the terrain past x = 4.
+    ctx.surface = [](float x, float, graph::SurfaceHit& h) {
+        if (x > 4.0f) return false;
+        h.has_layers = true;
+        h.layers[3] = (x + 4.5f) / 9.0f;
+        h.layers[0] = 1.0f - h.layers[3];
+        return true;
+    };
+    const auto r = graph::evaluate_procedural_graph(g, ctx);
+    REQUIRE_MESSAGE(r.ok(), r.error_text());
+    // x = 0.5 .. 3.5 have at least half rock; 4.5 is off the terrain (weight 0).
+    REQUIRE(r.points.size() == 4);
+    for (const auto& p : r.points) {
+        CHECK(p.position.x >= 0.5f - 1e-4f);
+        CHECK(p.position.x <= 3.5f + 1e-4f);
+        CHECK(r.attribute(p, "rock") == doctest::Approx((p.position.x + 4.5f) / 9.0f));
+    }
+    // A surface without paint, or none, reads 0.
+    ctx.surface = [](float, float, graph::SurfaceHit& h) {
+        h.height = 0;
+        return true;
+    };
+    CHECK(graph::evaluate_procedural_graph(g, ctx).points.empty());
+    CHECK(graph::evaluate_procedural_graph(g).points.empty());
+    // The layer must be a whole number 0..15.
+    for (const double bad : {-1.0, 16.0, 2.5}) {
+        g.node(rock)->inputs.set("layer", Value(bad));
+        const auto e = graph::evaluate_procedural_graph(g, ctx);
+        CHECK_FALSE(e.ok());
+        CHECK(e.error_text().find("layer must be a whole number 0..15") != std::string::npos);
+    }
+}
+
 // ADR-2698: across_ground measures Self Prune and Difference over XZ, so height does not count.
 TEST_CASE("pcg: Self Prune and Difference across the ground") {
     ScriptGraph g = procedural();

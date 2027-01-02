@@ -138,11 +138,15 @@ std::vector<NodeDesc> build_library() {
          "field or lake edge.");
     // Attributes (ADR-2510).
     node("pcg.set_attribute", "Attribute", "Set Attribute",
-         {points(), pin("name", T::String, Value(std::string("value"))), pin("source", T::String, Value(std::string("random"))),
-          pin("value", T::Number, Value(0.0)), pin("min", T::Number, Value(0.0)), pin("max", T::Number, Value(1.0))},
+         {points(), pin("name", T::String, Value(std::string("value"))),
+          pin("source", T::String, Value(std::string("random"))), pin("value", T::Number, Value(0.0)),
+          pin("min", T::Number, Value(0.0)), pin("max", T::Number, Value(1.0)), pin("layer", T::Number, Value(0.0))},
          {points()},
-         "Gives every point a named number. source: constant (value), random (between min and max, fixed per point), density, "
-         "height (y) or slope (degrees from flat). A graph has up to 8 attribute names.");
+         "Gives every point a named number. source: constant (value), random (between min and max, fixed per point), "
+         "density, "
+         "height (y), slope (degrees from flat) or layer (the weight 0..1 of the terrain paint layer numbered `layer`, "
+         "0..15, "
+         "under the point; 0 off the terrain). A graph has up to 8 attribute names.");
     node("pcg.attribute_math", "Attribute", "Attribute Math",
          {points(), pin("name", T::String, Value(std::string("result"))), pin("a", T::String, Value(std::string("value"))),
           pin("op", T::String, Value(std::string("multiply"))), pin("b", T::String, Value(std::string())),
@@ -521,8 +525,16 @@ private:
                     error(n.id, "op", "op must be add, subtract, multiply, divide, min, max or pow");
             } else if (t == "pcg.set_attribute") {
                 const std::string src = literal(n, "source").as_string_or("");
-                if (src != "constant" && src != "random" && src != "density" && src != "height" && src != "slope")
-                    error(n.id, "source", "source must be constant, random, density, height or slope");
+                if (src != "constant" && src != "random" && src != "density" && src != "height" && src != "slope" &&
+                    src != "layer")
+                    error(n.id, "source", "source must be constant, random, density, height, slope or layer");
+                if (src == "layer") { // ADR-2705
+                    const float layer = number(n, "layer");
+                    if (!(layer >= 0.0f && layer < static_cast<float>(kProceduralSurfaceLayers)) ||
+                        layer != std::floor(layer))
+                        error(n.id, "layer",
+                              std::format("layer must be a whole number 0..{}", kProceduralSurfaceLayers - 1));
+                }
                 if (src == "random" && number(n, "min") > number(n, "max")) error(n.id, "min", "min is above max");
             } else if (t == "pcg.filter_attribute") {
                 if (number(n, "min") > number(n, "max")) error(n.id, "min", "min is above max: nothing would be inside");
@@ -803,9 +815,18 @@ private:
             const auto slot = static_cast<std::size_t>(attribute_slot(n));
             const std::string src = literal(n, "source").as_string_or("");
             const float value = number(n, "value"), lo = number(n, "min"), hi = number(n, "max");
+            const auto layer = static_cast<std::size_t>(
+                std::clamp(number(n, "layer"), 0.0f, static_cast<float>(kProceduralSurfaceLayers - 1)));
             Points in = input(n, "points");
             for (ProceduralPoint& p : in) {
                 float v = value;
+                if (src == "layer") { // the paint under the point (ADR-2705)
+                    SurfaceHit hit;
+                    v = ctx_.surface && ctx_.surface(p.position.x, p.position.z, hit) && hit.has_layers
+                            ? hit.layers[layer]
+                            : 0.0f;
+                    if (!std::isfinite(v)) v = 0.0f;
+                }
                 if (src == "random") v = lo + (hi - lo) * chance(p, n);
                 else if (src == "density") v = p.density;
                 else if (src == "height") v = p.position.y;

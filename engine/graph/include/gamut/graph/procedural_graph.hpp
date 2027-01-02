@@ -84,9 +84,14 @@ struct ProceduralResult {
     [[nodiscard]] std::string_view asset_of(const ProceduralPoint& p) const noexcept;
 };
 
+inline constexpr std::size_t kProceduralSurfaceLayers = 16; // a terrain's paint layers
 struct SurfaceHit {
     float height{0.0f};
     math::Vec3 normal{0.0f, 1.0f, 0.0f};
+    // Paint-layer weights at (x, z) as fractions of all layers, for Set Attribute's layer source
+    // (ADR-2705); samplers without paint leave has_layers false and the weights read as 0.
+    std::array<float, kProceduralSurfaceLayers> layers{};
+    bool has_layers{false};
 };
 // The surface under (x, z), or false where there is none (off a terrain, in a hole).
 using SurfaceSampler = std::function<bool(float x, float z, SurfaceHit& hit)>;
