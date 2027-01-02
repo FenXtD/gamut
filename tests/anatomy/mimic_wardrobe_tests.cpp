@@ -573,7 +573,7 @@ TEST_CASE("MIMIC wardrobe: tartan and the pleat options round-trip through the w
     mimic::GarmentOptions g;
     g.type = mimic::Garment::Skirt;
     g.fabric = int(mimic::Fabric::Tartan);
-    g.pleats = 24;
+    g.pleats = 24.0f;
     g.pleat_depth = 0.012f;
     mimic::Outfit o;
     o.items.push_back(g);

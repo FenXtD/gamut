@@ -46,6 +46,8 @@ HOST_PROXIES = {
     "tools/anatomy/review/mimic_rest_export.cpp": ["engine/anatomy/src/mimic.cpp"],
     "tools/anatomy/review/mimic_tissue.cpp": ["engine/anatomy/src/mimic.cpp"],
     "tools/anatomy/review/mimic_wardrobe.cpp": ["engine/anatomy/src/mimic.cpp"],
+    # MIMIC reference-sheet body benchmark server built by hand (ADR-2651), same includes as the anatomy module.
+    "tools/anatomy/benchmark/reference_sheet/mimic_silhouette.cpp": ["engine/anatomy/src/mimic.cpp"],
     # Sanitizer fuzzers built by hand (tools/fuzz/run.sh, ADR-1317), same includes as the decoders they drive.
     "tools/fuzz/heightmap_fuzz.cpp": ["engine/terrain/src/heightmap_io.cpp"],
     "tools/fuzz/ies_fuzz.cpp": ["engine/assets/src/ies.cpp"],

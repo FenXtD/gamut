@@ -2,6 +2,7 @@
 // Gamut Studio 2 (ADR-0450..0455): workspace bar, experience levels, the redesigned Inspector and
 // the Place, Systems, Environment, Audio Mixer, World and Character Creator panels.
 #include "../render/gpu_fixture.hpp"
+#include "gamut/editor/character_save.hpp"
 #include "gamut/editor/editor.hpp"
 #include "gamut/gameplay/gameplay.hpp"
 #include "gamut/scene/scene.hpp"
@@ -11,7 +12,11 @@
 #include <imgui_internal.h>
 
 
+#include <atomic>
+#include <chrono>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 
 using namespace gamut;
 using gamut::test::gpu;
@@ -164,4 +169,86 @@ TEST_CASE("studio2: the Audio Mixer saves its mix to gamut.project and keeps it 
     h.ed->stop();
     CHECK(a->bus_ducking(audio::Bus::Music).enabled);
     CHECK(a->bus_reverb_send(audio::Bus::Sfx) == doctest::Approx(0.4f));
+}
+
+// ADR-2663: the Character Creator's Save builds and writes on a worker and imports on the UI
+// thread, so the Studio keeps drawing while a MIMIC character bakes.
+TEST_CASE("studio2: Character Creator Save runs in the background, queues the newest request and places the character (ADR-2663)") {
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    Studio2 h;
+    REQUIRE(h.init());
+    REQUIRE(h.ed->create_project(h.dir / "CharProj", "CharProj", "3d").ok());
+    ImGui::SetCurrentContext(h.ui->imgui());
+    CHECK_FALSE(h.ed->saving_character());
+
+    editor::CharacterSaveRequest req;
+    req.name = "Hero";
+    req.mimic = true; // MIMIC Human with flat colours: no bake, still a few hundred ms of build
+    const auto t0 = std::chrono::steady_clock::now();
+    REQUIRE(h.ed->start_character_save(req).ok());
+    MESSAGE("start_character_save returned in "
+            << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() << " ms");
+    CHECK(h.ed->saving_character()); // returned at once: the build is on a worker
+    bool listed = false;
+    for (const auto& t : h.ed->background_tasks())
+        listed |= t.kind == editor::Editor::BackgroundTaskKind::CharacterSave;
+    CHECK(listed); // shown in the status bar's task list
+
+    // A second request while the first runs waits; only the newest waits, and it keeps Place.
+    editor::CharacterSaveRequest again = req;
+    again.place = true;
+    REQUIRE(h.ed->start_character_save(again).ok());
+    editor::CharacterSaveRequest newest = req;
+    newest.look.skin.tone = 0.8f;
+    REQUIRE(h.ed->start_character_save(newest).ok());
+    CHECK(h.ed->character_save_detail().find("waiting") != std::string::npos);
+    h.frames(1); // the editor keeps drawing meanwhile
+
+    const auto t1 = std::chrono::steady_clock::now();
+    h.ed->wait_for_character_save();
+    MESSAGE("two MIMIC saves finished "
+            << std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t1).count() << " ms later");
+    CHECK_FALSE(h.ed->saving_character());
+    CHECK(h.ed->character_saves_completed() == 2); // the middle request was replaced, not run
+    CHECK(h.ed->last_character_saved() == "characters/Hero");
+    const sfs::path assets = h.dir / "CharProj" / "assets";
+    CHECK(sfs::exists(assets / "characters" / "Hero.glb"));
+    std::ifstream gbody(assets / "characters" / "Hero.gbody");
+    const std::string text((std::istreambuf_iterator<char>(gbody)), std::istreambuf_iterator<char>());
+    CHECK(text.find("look.tone 0.8") != std::string::npos); // the newest request's look was written
+    CHECK_FALSE(h.ed->selected().is_null());               // Place carried over to the newest request
+    h.frames(2);
+    bool finished = false;
+    for (const auto& t : h.ed->finished_background_tasks())
+        finished |= t.kind == editor::Editor::BackgroundTaskKind::CharacterSave &&
+                    t.outcome == editor::Editor::BackgroundTaskOutcome::Done;
+    CHECK(finished);
+}
+
+TEST_CASE("character save: save_character_files writes the mannequin and reports a write failure (ADR-2663)") {
+    const sfs::path dir = sfs::temp_directory_path() / ("gamut_csave_" + Uuid::generate().to_string().substr(0, 8));
+    sfs::create_directories(dir);
+    editor::CharacterSaveRequest req;
+    req.assets_dir = dir;
+    req.name = "Mannequin";
+    std::atomic<int> stage{0};
+    const editor::CharacterSaveResult r = editor::save_character_files(req, &stage);
+    CHECK_MESSAGE(r.ok(), r.error);
+    CHECK(r.base == "characters/Mannequin");
+    CHECK(r.vertices > 0);
+    CHECK(r.height_m > 1.0f);
+    CHECK(stage.load() == int(editor::CharacterSaveStage::Done));
+    CHECK(sfs::file_size(dir / "characters" / "Mannequin.glb") > 1000);
+    CHECK(sfs::exists(dir / "characters" / "Mannequin.gbody"));
+
+    // assets/characters is a file: nothing can be written, and the error says so.
+    const sfs::path bad = dir / "bad";
+    sfs::create_directories(bad);
+    { std::ofstream(bad / "characters") << "x"; }
+    req.assets_dir = bad;
+    const editor::CharacterSaveResult f = editor::save_character_files(req);
+    CHECK_FALSE(f.ok());
+    CHECK(f.error.starts_with("Save body: "));
+    std::error_code ec;
+    sfs::remove_all(dir, ec);
 }

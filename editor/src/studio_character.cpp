@@ -9,6 +9,7 @@
 // its presets, measurement sliders, identity components, skin look and scalp hair, and save as a
 // "model mimic" .gbody with look / hair lines (ADR-0626).
 #include "gamut/editor/editor.hpp"
+#include "gamut/editor/character_save.hpp"
 #include "widgets.hpp"
 
 #include "gamut/anatomy/anatomy.hpp"
@@ -155,6 +156,7 @@ struct CreatorState {
     // a preset, Randomize); otherwise mimic::describe_change() names it.
     anatomy::mimic::EditHistory history;
     std::string history_label;
+    std::uint64_t saves_seen{0}; // Editor::character_saves_completed() when last looked (ADR-2663)
     std::uint64_t random_seed{0}; // the last Randomize draw, shown so a character can be drawn again
 };
 
@@ -1899,7 +1901,7 @@ void Editor::draw_character_creator() {
         if (mimic_built) {
             s.generate_ms = float(mimic_built->ms);
             s.issues = mimic_built->issues;
-            s.measurements = std::move(mimic_built->measurements);
+            s.measurements = mimic_built->measurements;
             if (mimic_built->dressed) s.mimic_hair_from = std::move(mimic_built->dressed_hair);
         } else {
             s.generate_ms = body.stats.milliseconds;
@@ -1997,93 +1999,43 @@ void Editor::draw_character_creator() {
     ImGui::Separator();
     const bool can_save = db_ && play_state_ == PlayState::Editing;
     const std::string base = "characters/" + safe_name(s.name);
-    const auto save = [&](bool place) {
-        const fs::Path dir = db_->assets_dir() / "characters";
-        std::error_code ec;
-        std::filesystem::create_directories(dir, ec);
-        // ADR-2629: strand hair saves a bald model and the hairstyle as a groom file grown on it.
-        const bool strands = is_mimic && s.strand_hair && s.look.hair_style != mimic::HairStyle::None;
-        std::string groom_path;
-        std::optional<anatomy::Body> strand_body; // the bald model, baked with the hair's scalp tone
-        if (strands) {
-            auto grown = groom::mimic_look_groom(s.design, s.look, safe_name(s.name), {}, true);
-            if (!grown) {
-                notify("Strand hair: " + grown.error().message, true);
-                return;
-            }
-            groom_path = "hair/" + safe_name(s.name) + ".vgroom";
-            std::filesystem::create_directories(db_->assets_dir() / "hair", ec);
-            if (auto st = fs::write_text_atomic(db_->assets_dir() / groom_path, json::stringify(groom::to_json(grown.value().groom))); !st.ok()) {
-                notify("Strand hair: " + st.error().message, true);
-                return;
-            }
-            strand_body = std::move(grown.value().body);
-        }
-        anatomy::Body body = strand_body ? std::move(*strand_body) : is_mimic ? mimic::generate(s.design, s.look, true) : anatomy::generate(p);
-        if (is_mimic && s.lods) {
-            // Keep the near levels within their error in every expression, as `gamut body --lods` does
-            // (ADR-0745, ADR-1369).
-            const std::vector<anatomy::Expression> shapes = anatomy::expressions(body);
-            mimic::LodOptions lod_options;
-            lod_options.shapes = shapes;
-            mimic::build_lods(body, lod_options);
-        }
-        std::span<const std::uint8_t> clips;
-        if (const project::StarterCharacter* c =
-                project::find_starter_character("mannequin_m"))
-            clips = project::starter_character_glb(*c);
-        const math::Vec3 tint =
-            is_mimic ? math::Vec3{s.look.flat_color[0], s.look.flat_color[1], s.look.flat_color[2]} : s.color;
-        // MIMIC bodies carry their pose-corrective network, so every animation in the engine gets
-        // MHR's correctives, not only the presets (ADR-1378).
-        const auto glb = anatomy::write_glb(
-            body, safe_name(s.name), clips, tint, true,
-            anatomy::poses()[std::size_t(std::clamp(s.pose, 0, int(anatomy::poses().size()) - 1))].id, true, {}, {},
-            is_mimic);
-        const std::string text =
-            is_mimic ? mimic::write_text(s.design) + mimic::write_look(s.look) : anatomy::write_params(p);
-        if (auto st = fs::write_text_atomic(db_->assets_dir() / (base + ".gbody"), text); !st.ok()) {
-            notify("Save body: " + st.error().message, true);
-            return;
-        }
-        if (auto st = fs::write_atomic(db_->assets_dir() / (base + ".glb"), glb); !st.ok()) {
-            notify("Save body: " + st.error().message, true);
-            return;
-        }
-        (void)db_->refresh();
-        s.files_scanned = false;
-        s.last_saved = base;
-        const assets::AssetRecord* r = db_->find_path(base + ".glb");
-        if (!r) {
-            notify("Saved " + base + ".glb, but the asset database did not pick it up", true);
-            return;
-        }
-        const Uuid id = r->uuid;
-        if (auto imp = db_->import(id); !imp) {
-            notify("Build character: " + imp.error().message, true);
-            return;
-        }
-        if (place) {
-            const Entity e = instantiate_asset(id);
-            if (!e.is_null() && strands && attach_groom_file(e, groom_path).is_null())
-                notify("Placed the character, but it has no skinned mesh for the strand hair", true);
-            if (!e.is_null()) select(e);
-        }
-        if (!(s.auto_update && !place))
-            notify(std::format("Saved {}.glb ({:.1f} cm){}{}", base, body.height_m * 100.0f, strands ? std::format(" with strand hair {}", groom_path) : std::string{},
-                               place ? " and placed it in the scene" : ""));
+    // ADR-2663: the build, bakes, LODs and file writes run on a worker; the editor imports and
+    // places the result on the UI thread when it is done, so saving never stalls the Studio.
+    const auto save = [&](bool place, bool quiet) {
+        CharacterSaveRequest req;
+        req.assets_dir = db_->assets_dir();
+        req.name = safe_name(s.name);
+        req.mimic = is_mimic;
+        req.design = s.design;
+        req.look = s.look;
+        req.params = p;
+        req.strand_hair = s.strand_hair;
+        req.lods = s.lods;
+        req.pose = s.pose;
+        req.tint = is_mimic ? math::Vec3{s.look.flat_color[0], s.look.flat_color[1], s.look.flat_color[2]} : s.color;
+        req.place = place;
+        req.quiet = quiet;
+        if (auto st = start_character_save(std::move(req)); !st.ok()) notify("Save body: " + st.error().message, true);
+        s.last_saved = base; // Live update follows this character from now on
     };
+    if (s.saves_seen != character_saves_completed()) {
+        s.saves_seen = character_saves_completed();
+        s.files_scanned = false; // Open lists the new file
+    }
     ImGui::BeginDisabled(!can_save);
-    if (kit::icon_text_button("Save & Place", kit::Icon::Plus, true)) save(true);
+    if (kit::icon_text_button("Save & Place", kit::Icon::Plus, true)) save(true, false);
     ImGui::SameLine();
-    if (kit::icon_text_button("Save", kit::Icon::Save)) save(false);
+    if (kit::icon_text_button("Save", kit::Icon::Save)) save(false, false);
     ImGui::SameLine();
     ImGui::Checkbox("Live update", &s.auto_update);
     kit::tooltip("Rebuild the saved character whenever a slider is released, so placed copies follow the edit.");
     ImGui::EndDisabled();
-    if (can_save && s.auto_update && committed && s.last_saved == base) save(false);
-    ImGui::TextDisabled("Saves assets/%s.gbody and .glb%s", base.c_str(),
-                        is_mimic && s.look.texture_size ? " (baking maps takes a few seconds)" : "");
+    if (can_save && s.auto_update && committed && s.last_saved == base) save(false, true);
+    if (saving_character())
+        ImGui::TextColored(tk::kWarning, "Saving %s...", character_save_detail().c_str());
+    else
+        ImGui::TextDisabled("Saves assets/%s.gbody and .glb%s", base.c_str(),
+                            is_mimic && s.look.texture_size ? " (maps bake in the background)" : "");
     ImGui::End();
 }
 

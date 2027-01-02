@@ -1015,7 +1015,7 @@ Outfit outfit_preset(std::string_view id) {
         o.items = {item(Garment::Briefs), item(Garment::Tank)};
     else if (id == "summer") { // ADR-2631: the MIMIC reference-sheet outfit
         GarmentOptions skirt = item(Garment::Skirt, {0.13f, 0.13f, 0.14f});
-        skirt.fabric = int(Fabric::Tartan), skirt.hem = 0.30f, skirt.flare = 0.32f, skirt.pleats = 28, skirt.pleat_depth = 0.016f;
+        skirt.fabric = int(Fabric::Tartan), skirt.hem = 0.30f, skirt.flare = 0.32f, skirt.pleats = 28.0f, skirt.pleat_depth = 0.016f;
         o.items = {item(Garment::Briefs), item(Garment::AnkleSocks, {0.85f, 0.85f, 0.84f}), item(Garment::Sneakers, {0.86f, 0.86f, 0.85f}),
                    item(Garment::Camisole), skirt}; // tucked in: the waistband covers the camisole hem
     }
@@ -2826,7 +2826,7 @@ bool dress(Body& body, const Outfit& outfit, DressStats* stats) {
                 for (const auto& [ww, j] : top) sum += ww;
                 SkinJoints js{};
                 SkinWeights ws{};
-                for (std::size_t q = 0; q < 4 && q < js.size(); ++q) {
+                for (std::size_t q = 0; q < top.size(); ++q) { // the 4 strongest of the 8 influences
                     js[q] = top[q].first > 0 ? top[q].second : 0;
                     ws[q] = sum > 0 ? top[q].first / sum : (q == 0 ? 1.0f : 0.0f);
                 }

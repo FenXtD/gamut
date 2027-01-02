@@ -55,6 +55,7 @@ const char* Editor::background_task_name(BackgroundTaskKind kind) noexcept {
     case BackgroundTaskKind::Tests: return "Running tests";
     case BackgroundTaskKind::VcsPull: return "Pulling changes";
     case BackgroundTaskKind::VcsPush: return "Pushing commits";
+    case BackgroundTaskKind::CharacterSave: return "Saving a character";
     case BackgroundTaskKind::Count: break;
     }
     return "Background task";
@@ -139,6 +140,7 @@ std::vector<Editor::BackgroundTask> Editor::background_tasks() {
     note(K::Tests, tests_running(), test_status_, -1.0f, true);
     note(K::VcsPull, vcs_pulling());
     note(K::VcsPush, vcs_pushing());
+    note(K::CharacterSave, saving_character(), character_save_detail());
     return out;
 }
 
@@ -192,6 +194,7 @@ void Editor::show_background_task(BackgroundTaskKind kind) {
     case BackgroundTaskKind::Tests: show_panel(Panel::TestRunner); break;
     case BackgroundTaskKind::VcsPull:
     case BackgroundTaskKind::VcsPush: show_panel(Panel::VersionControl); break;
+    case BackgroundTaskKind::CharacterSave: show_panel(Panel::CharacterCreator); break;
     case BackgroundTaskKind::LightingBake: // progress and result go to the Console
     case BackgroundTaskKind::Count: focus_console(); break;
     }

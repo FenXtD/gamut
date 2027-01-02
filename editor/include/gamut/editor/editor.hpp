@@ -571,6 +571,9 @@ struct TerrainHeightmapSource {
     bool shared_edges{true};    // tiles repeat their neighbour's edge row/column
 };
 
+struct CharacterSaveRequest; // character_save.hpp (ADR-2663)
+struct CharacterSaveJob;
+
 class Editor {
 public:
     [[nodiscard]] static Result<std::unique_ptr<Editor>> create(render::GpuContext& gpu, ui::UiContext& ui,
@@ -2961,6 +2964,16 @@ public:
     // written next to the scene and referenced from its Environment (one undo step).
     Status start_lighting_bake(const render::LightmapSettings& settings = {});
     [[nodiscard]] bool baking_lighting() const noexcept { return bake_future_.valid(); }
+    // Character Creator Save off the UI thread (ADR-2663): builds and writes the character on a
+    // worker, then imports it (and places it, if asked) on the UI thread in poll_character_save(),
+    // which runs every frame. One save at a time; a request made meanwhile waits, the newest only.
+    Status start_character_save(CharacterSaveRequest request);
+    [[nodiscard]] bool saving_character() const noexcept;
+    [[nodiscard]] std::string character_save_detail() const; // "Hero: building LODs"
+    [[nodiscard]] std::uint64_t character_saves_completed() const noexcept;
+    [[nodiscard]] const std::string& last_character_saved() const noexcept; // "characters/Hero"
+    void poll_character_save();
+    void wait_for_character_save(); // tests: finish the running and waiting saves
     void wait_for_lighting_bake();
     [[nodiscard]] const std::optional<runtime::SceneLightmapBake>& last_lighting_bake() const noexcept { return last_bake_; }
     [[nodiscard]] const std::string& lighting_bake_error() const noexcept { return bake_error_; }
@@ -3388,7 +3401,7 @@ public:
     // tests, VCS pull and push), for the status bar's task button and
     // popup. Built from the jobs' own state, so nothing has to register.
     enum class BackgroundTaskKind : std::uint8_t {
-        Import, ProjectCheck, LightingBake, Export, DiagnosticsBundle, Tests, VcsPull, VcsPush, Count
+        Import, ProjectCheck, LightingBake, Export, DiagnosticsBundle, Tests, VcsPull, VcsPush, CharacterSave, Count
     };
     struct BackgroundTask {
         BackgroundTaskKind kind{BackgroundTaskKind::Import};
@@ -4867,6 +4880,7 @@ private:
     void poll_project_check();
     // Bake Lighting
     std::future<Result<runtime::SceneLightmapBake>> bake_future_;
+    std::unique_ptr<CharacterSaveJob> character_save_; // ADR-2663
     // Cancelled checks and bakes (ADR-1217) finish on their thread; their results are dropped.
     std::vector<std::future<Result<player::ValidationReport>>> abandoned_checks_;
     std::vector<std::future<Result<runtime::SceneLightmapBake>>> abandoned_bakes_;
