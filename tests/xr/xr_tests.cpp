@@ -16,9 +16,15 @@
 #include <string>
 
 #if defined(__linux__)
+#include <chrono>
 #include <csignal>
+#include <filesystem>
 #include <fcntl.h>
+#include <fstream>
 #include <spawn.h>
+#include <sstream>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <sys/wait.h>
 #include <unistd.h>
 extern char** environ;
@@ -223,12 +229,56 @@ bool xr_required() {
         return;                                                                                                        \
     } while (0)
 
+// The process listening on the Unix socket at `path`, or -1 while nothing accepts connections.
+pid_t listener(const std::string& path) {
+    sockaddr_un addr{};
+    if (path.size() >= sizeof addr.sun_path) return -1;
+    addr.sun_family = AF_UNIX;
+    std::copy(path.begin(), path.end(), addr.sun_path);
+    const int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd < 0) return -1;
+    pid_t pid = -1;
+    if (connect(fd, reinterpret_cast<const sockaddr*>(&addr), sizeof addr) == 0) {
+        ucred cred{};
+        socklen_t len = sizeof cred;
+        pid = getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &cred, &len) == 0 ? cred.pid : 0;
+    }
+    close(fd);
+    return pid;
+}
+
+// A private XDG_RUNTIME_DIR for this process's Monado sockets, removed at exit. One directory
+// for every test, so an OpenXR client that remembers the variable still finds the socket.
+const std::string& private_runtime_dir() {
+    static const struct Dir {
+        std::string path;
+        Dir() {
+            char tmpl[] = "/tmp/gamut_xr_XXXXXX";
+            if (mkdtemp(tmpl)) path = tmpl;
+        }
+        ~Dir() {
+            std::error_code ec;
+            if (!path.empty()) std::filesystem::remove_all(path, ec);
+        }
+    } dir;
+    return dir.path;
+}
+
 // Starts monado-service with Monado's null compositor and a simulated HMD for the test's lifetime.
 // The service exits when its stdin closes, so it is fed from a pipe kept open until shutdown.
+//
+// The service and this process use a private XDG_RUNTIME_DIR for the IPC socket. Ubuntu's
+// monado-service package also installs a systemd user socket (monado.socket) on
+// /run/user/<uid>/monado_comp_ipc; on the SDL-preview CI lane (run 53271129778) the Qwerty test
+// connected to a "Simulated HMD" without controllers there, which is not the service it had
+// started, and no SDL_GPU device came up. The service is ready when its own process accepts a
+// connection on the socket; its output goes to a log file that a failing test prints.
 struct Monado {
     pid_t pid{-1};
     int stdin_write{-1};
     std::string skip;
+    std::string runtime_dir, log, saved_runtime_dir;
+    bool had_runtime_dir{false};
     // `qwerty`: Monado's keyboard-driven "Qwerty HMD" with two simple controllers instead of the
     // controller-less simulated HMD.
     explicit Monado(bool qwerty = false) {
@@ -241,6 +291,16 @@ struct Monado {
             skip = "monado-service not installed";
             return;
         }
+        runtime_dir = private_runtime_dir();
+        if (runtime_dir.empty()) {
+            skip = "mkdtemp failed";
+            return;
+        }
+        if (const char* run = std::getenv("XDG_RUNTIME_DIR")) {
+            had_runtime_dir = true;
+            saved_runtime_dir = run;
+        }
+        setenv("XDG_RUNTIME_DIR", runtime_dir.c_str(), 1);
         int fds[2];
         if (pipe(fds) != 0) {
             skip = "pipe failed";
@@ -250,8 +310,9 @@ struct Monado {
         posix_spawn_file_actions_init(&fa);
         posix_spawn_file_actions_adddup2(&fa, fds[0], 0);
         posix_spawn_file_actions_addclose(&fa, fds[1]);
-        posix_spawn_file_actions_addopen(&fa, 1, "/dev/null", O_WRONLY, 0);
-        posix_spawn_file_actions_addopen(&fa, 2, "/dev/null", O_WRONLY, 0);
+        log = runtime_dir + (qwerty ? "/monado-qwerty.log" : "/monado.log");
+        posix_spawn_file_actions_addopen(&fa, 1, log.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        posix_spawn_file_actions_adddup2(&fa, 1, 2);
         setenv("XRT_COMPOSITOR_NULL", "1", 1);
         if (qwerty) setenv("QWERTY_ENABLE", "1", 1);
         char* argv[] = {path.data(), nullptr};
@@ -265,7 +326,32 @@ struct Monado {
             skip = "could not start monado-service";
             return;
         }
-        usleep(1500 * 1000); // the IPC socket comes up within a second on CI runners
+        const std::string sock = runtime_dir + "/monado_comp_ipc";
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+        for (pid_t owner = listener(sock); owner != pid; owner = listener(sock)) {
+            if (owner >= 0) {
+                skip = sock + " belongs to process " + std::to_string(owner) + ", not the monado-service started here";
+                return;
+            }
+            int status = 0;
+            if (waitpid(pid, &status, WNOHANG) == pid) {
+                pid = -1;
+                skip = "monado-service exited before opening " + sock + "\n" + output();
+                return;
+            }
+            if (std::chrono::steady_clock::now() > until) {
+                skip = "monado-service did not open " + sock + " within 20 s\n" + output();
+                return;
+            }
+            usleep(20 * 1000);
+        }
+    }
+    // The service's output so far, for a failure message.
+    std::string output() const {
+        std::ifstream f(log);
+        std::ostringstream o;
+        o << "monado-service output (" << log << "):\n" << f.rdbuf();
+        return o.str();
     }
     ~Monado() {
         if (stdin_write >= 0) close(stdin_write);
@@ -274,6 +360,9 @@ struct Monado {
             int status = 0;
             waitpid(pid, &status, 0);
         }
+        if (had_runtime_dir) setenv("XDG_RUNTIME_DIR", saved_runtime_dir.c_str(), 1);
+        else if (!runtime_dir.empty()) unsetenv("XDG_RUNTIME_DIR");
+        if (!log.empty()) unlink(log.c_str());
     }
 };
 
@@ -325,7 +414,7 @@ TEST_CASE("OpenXR actions read both controllers of Monado's Qwerty headset") {
     Monado monado(true);
     if (!monado.skip.empty()) GAMUT_XR_SKIP("%s", monado.skip.c_str());
     XrRig rig(xr::SessionDesc{});
-    if (!rig.skip.empty()) GAMUT_XR_SKIP("%s", rig.skip.c_str());
+    if (!rig.skip.empty()) GAMUT_XR_SKIP("%s\n%s", rig.skip.c_str(), monado.output().c_str());
     xr::Session& session = *rig.session;
     INFO(session.system_name());
 
@@ -387,7 +476,7 @@ TEST_CASE("an OpenXR session renders stereo frames on Monado's simulated headset
     dd.xr.application_name = "gamut_xr_tests";
     auto created = rhi::Device::create(dd);
     // No Vulkan device that the runtime accepts (for example no lavapipe): not a code failure.
-    if (!created) GAMUT_XR_SKIP("%s", created.error().message.c_str());
+    if (!created) GAMUT_XR_SKIP("%s\n%s", created.error().message.c_str(), monado.output().c_str());
     auto device = std::move(created).value();
     REQUIRE(device->xr().valid());
 

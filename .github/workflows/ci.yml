@@ -452,6 +452,10 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           export XRT_COMPOSITOR_NULL=1 SDL_VIDEO_DRIVER=offscreen
+          # A private runtime directory: the package's systemd user socket (monado.socket) owns
+          # /run/user/<uid>/monado_comp_ipc and starts a service without these settings.
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/xr-runtime"
+          mkdir -m 700 -p "$XDG_RUNTIME_DIR"
           ./build/bin/gamut new "$RUNNER_TEMP/xrgame"
           sleep infinity | monado-service > "$RUNNER_TEMP/monado.log" 2>&1 &
           sleep 3

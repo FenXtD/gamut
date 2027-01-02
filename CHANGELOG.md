@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Tests: the OpenXR tests and the CI `gamut run --xr` step start Monado in a private `XDG_RUNTIME_DIR` and wait until its socket answers from the service they started, so a systemd-activated `monado.socket` can no longer hand them a simulated headset without controllers (ADR-2678).
 - Tools: `tools/lint/check_timing_asserts.py` (CTest `gamut_timing_asserts_lint`) reports a wall-clock budget in a test that is asserted in Debug or sanitizer builds; termination bounds carry a `// termination bound:` marker (ADR-2677).
 - Tests: wall-clock performance budgets are asserted only in optimised builds without sanitizers, through the shared `GAMUT_CHECK_BUDGET` in `tests/timing_budget.hpp`; Debug and sanitizer runs print the measurement instead of guessing a slowdown factor per file (ADR-2677).
 - Tools: `tools/lint/run_clang_tidy.py --cache DIR` reuses the clean result of every translation unit whose preprocessed source, flags, clang-tidy version and profile are unchanged; CI keeps the cache between runs, so the clang-tidy job analyses only what a push changed instead of all 520 files (ADR-2676).
