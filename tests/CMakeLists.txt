@@ -514,6 +514,14 @@ add_test(NAME gamut_cli_terrain
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cli/terrain_smoke.cmake)
 set_tests_properties(gamut_cli_terrain PROPERTIES LABELS "cli")
 
+# ProceduralGraph components in `gamut check` and `gamut test` (ADR-2697). No GPU needed.
+add_test(NAME gamut_cli_pcg
+    COMMAND ${CMAKE_COMMAND}
+        -DGAMUT_CLI=$<TARGET_FILE:gamut_cli>
+        -DWORK=${CMAKE_BINARY_DIR}/test_output/cli_pcg
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/cli/pcg_smoke.cmake)
+set_tests_properties(gamut_cli_pcg PROPERTIES LABELS "cli")
+
 # `gamut groom-import` (ADR-1935) on the Alembic fixtures. No GPU needed.
 add_test(NAME gamut_cli_groom_import
     COMMAND ${CMAKE_COMMAND}

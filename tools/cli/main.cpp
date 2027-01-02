@@ -86,7 +86,9 @@
 #include "gamut/runtime/physics_ground_probe.hpp"
 #include "gamut/runtime/surface_shader.hpp"
 #include "gamut/runtime/world_streaming.hpp"
+#include "gamut/player/procedural_graphs.hpp"
 #include "gamut/procgen/city.hpp"
+#include "gamut/procgen/pcg.hpp"
 #include "gamut/procgen/tree.hpp"
 #include "gamut/platform/platform.hpp"
 #include "gamut/scene/scene.hpp"
@@ -2566,6 +2568,7 @@ struct Headless {
     std::unique_ptr<script::ScriptHost> host;
     std::unique_ptr<physics::PhysicsWorld> physics_world;
     std::unique_ptr<assets::AssetDatabase> db;
+    std::unique_ptr<procgen::ProceduralGraphSystem> procedural_graphs; // ADR-2697
     std::unique_ptr<animation::AnimationSystem> animations;
     std::unique_ptr<tilemap::TilemapSystem> tilemaps;
     std::unique_ptr<terrain::TerrainSystem> terrains;
@@ -2693,6 +2696,11 @@ struct Headless {
         sequencer::add_sequencer_systems(sim, *sequencer_system);
         // Traffic runs headless as in the player, so traffic games simulate and test (ADR-2621).
         traffic::add_traffic_systems(sim, db ? traffic::directory_loader(db->assets_dir()) : traffic::NetworkLoader{});
+        // ProceduralGraph components build their points as in the player (ADR-2697).
+        procgen::add_procgen_systems(sim);
+        procedural_graphs = std::make_unique<procgen::ProceduralGraphSystem>(
+            player::game_procedural_graph_settings(db ? db->assets_dir() : proj->root() / "assets", db.get()));
+        procgen::add_procedural_graph_systems(sim, *procedural_graphs);
         plugins->attach(sim);
         audio::EngineOptions ao; // mixed without a device so audio calls behave as in the game
         ao.assets_root = proj->root() / "assets";

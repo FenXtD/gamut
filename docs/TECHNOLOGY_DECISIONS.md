@@ -21479,3 +21479,12 @@ The next-longest jobs were the thread sanitizer at 73 minutes and Linux Release 
 - Evidence: `gamut_bench_procgen --reps 10` (Release, GCC 15.2, 2-core build machine): evaluate 10k p50 1.99 ms, 100k p50 35.8 ms (about 2.8 million points/s), Copy Points 100k p50 5.1 ms, rebuild 10k move p50 3.9 ms against respawn p50 14.7 ms, so keeping objects makes a rebuild about 3.8 times cheaper.
 - Alternatives considered: timing inside the procgen tests with GAMUT_CHECK_BUDGET (tests must stay fast and not depend on the machine; the harness records p50/p95 and JSON for comparisons).
 - Consequences and limits: the surface is analytic, not a terrain, so terrain sampling cost is not included; spawning cost is for primitives, not prefab instances.
+
+### ADR-2697: Headless games build procedural graphs
+
+- **Status:** Accepted.
+- **Context:** The Player and Studio added `procgen::ProceduralGraphSystem`, but the CLI's headless game behind `gamut simulate`, `gamut test` and `gamut serve` did not, so a ProceduralGraph component spawned nothing there and a game's Luau tests could not see what its graphs place. The CLI also lacked the procedural city system. Each host assembled the system's settings (loader, terrain surface, asset resolver, prefabs, mesh data) by hand.
+- **Decision:** `player::game_procedural_graph_settings(assets_dir, db)` builds the settings every shipped host uses: the directory loader, the scene's terrain as the surface with its revision, and, given an asset database, the asset resolver, prefab instancing and static mesh data for Mesh Surface nodes. The Player uses it, and the CLI's headless game now registers `procgen::add_procgen_systems` and a ProceduralGraphSystem built from it, so graphs rebuild, reuse and report the same way as in the Player.
+- **Evidence:** `gamut_cli_pcg` (`tests/cli/pcg_smoke.cmake`) makes a project with a 3 x 2 grid graph that sets an `age` attribute, runs `gamut check`, then a `gamut test` case gives an entity the component, waits for six children and reads each one's `procgen.point` attributes.
+- **Alternatives considered:** Keeping per-host settings code (it had already drifted: the CLI had none); putting the helper in `procgen` (it needs the asset database and runtime mesh data, which procgen does not depend on).
+- **Consequences and limits:** Studio keeps its own settings (edit-time budget and settle counts, ADR-2687). Headless games build graphs without a time budget, as the Player does.
