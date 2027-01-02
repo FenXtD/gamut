@@ -157,7 +157,7 @@ Editor::~Editor() {
     if (export_future_.valid()) export_future_.wait();
     if (bundle_future_.valid()) bundle_future_.wait();
     if (bake_future_.valid()) bake_future_.wait(); // the bake uses workers()
-    if (character_save_ && character_save_->future.valid()) character_save_->future.wait(); // ADR-2663: its files finish
+    if (character_save_ && character_save_->future.valid()) character_save_->future.wait(); // ADR-2664: its files finish
     for (auto& f : abandoned_bakes_) f.wait();     // cancelled bakes too (ADR-1217)
     if (find_future_.valid()) find_future_.wait();  // Find in Files (ADR-1307)
     for (auto& f : abandoned_finds_) f.wait();

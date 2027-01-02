@@ -571,7 +571,7 @@ struct TerrainHeightmapSource {
     bool shared_edges{true};    // tiles repeat their neighbour's edge row/column
 };
 
-struct CharacterSaveRequest; // character_save.hpp (ADR-2663)
+struct CharacterSaveRequest; // character_save.hpp (ADR-2664)
 struct CharacterSaveJob;
 
 class Editor {
@@ -2964,7 +2964,7 @@ public:
     // written next to the scene and referenced from its Environment (one undo step).
     Status start_lighting_bake(const render::LightmapSettings& settings = {});
     [[nodiscard]] bool baking_lighting() const noexcept { return bake_future_.valid(); }
-    // Character Creator Save off the UI thread (ADR-2663): builds and writes the character on a
+    // Character Creator Save off the UI thread (ADR-2664): builds and writes the character on a
     // worker, then imports it (and places it, if asked) on the UI thread in poll_character_save(),
     // which runs every frame. One save at a time; a request made meanwhile waits, the newest only.
     Status start_character_save(CharacterSaveRequest request);
@@ -4880,7 +4880,7 @@ private:
     void poll_project_check();
     // Bake Lighting
     std::future<Result<runtime::SceneLightmapBake>> bake_future_;
-    std::unique_ptr<CharacterSaveJob> character_save_; // ADR-2663
+    std::unique_ptr<CharacterSaveJob> character_save_; // ADR-2664
     // Cancelled checks and bakes (ADR-1217) finish on their thread; their results are dropped.
     std::vector<std::future<Result<player::ValidationReport>>> abandoned_checks_;
     std::vector<std::future<Result<runtime::SceneLightmapBake>>> abandoned_bakes_;

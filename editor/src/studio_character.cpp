@@ -156,7 +156,7 @@ struct CreatorState {
     // a preset, Randomize); otherwise mimic::describe_change() names it.
     anatomy::mimic::EditHistory history;
     std::string history_label;
-    std::uint64_t saves_seen{0}; // Editor::character_saves_completed() when last looked (ADR-2663)
+    std::uint64_t saves_seen{0}; // Editor::character_saves_completed() when last looked (ADR-2664)
     std::uint64_t random_seed{0}; // the last Randomize draw, shown so a character can be drawn again
 };
 
@@ -1999,7 +1999,7 @@ void Editor::draw_character_creator() {
     ImGui::Separator();
     const bool can_save = db_ && play_state_ == PlayState::Editing;
     const std::string base = "characters/" + safe_name(s.name);
-    // ADR-2663: the build, bakes, LODs and file writes run on a worker; the editor imports and
+    // ADR-2664: the build, bakes, LODs and file writes run on a worker; the editor imports and
     // places the result on the UI thread when it is done, so saving never stalls the Studio.
     const auto save = [&](bool place, bool quiet) {
         CharacterSaveRequest req;

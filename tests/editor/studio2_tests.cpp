@@ -171,9 +171,9 @@ TEST_CASE("studio2: the Audio Mixer saves its mix to gamut.project and keeps it 
     CHECK(a->bus_reverb_send(audio::Bus::Sfx) == doctest::Approx(0.4f));
 }
 
-// ADR-2663: the Character Creator's Save builds and writes on a worker and imports on the UI
+// ADR-2664: the Character Creator's Save builds and writes on a worker and imports on the UI
 // thread, so the Studio keeps drawing while a MIMIC character bakes.
-TEST_CASE("studio2: Character Creator Save runs in the background, queues the newest request and places the character (ADR-2663)") {
+TEST_CASE("studio2: Character Creator Save runs in the background, queues the newest request and places the character (ADR-2664)") {
     GAMUT_REQUIRE_GPU_OR_SKIP();
     Studio2 h;
     REQUIRE(h.init());
@@ -225,7 +225,7 @@ TEST_CASE("studio2: Character Creator Save runs in the background, queues the ne
     CHECK(finished);
 }
 
-TEST_CASE("character save: save_character_files writes the mannequin and reports a write failure (ADR-2663)") {
+TEST_CASE("character save: save_character_files writes the mannequin and reports a write failure (ADR-2664)") {
     const sfs::path dir = sfs::temp_directory_path() / ("gamut_csave_" + Uuid::generate().to_string().substr(0, 8));
     sfs::create_directories(dir);
     editor::CharacterSaveRequest req;

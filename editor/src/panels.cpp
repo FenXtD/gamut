@@ -771,7 +771,7 @@ void Editor::frame(float dt) {
     draw_export_dialog();
     poll_video_export(); // also when the Sequencer panel is closed
     poll_lighting_bake();
-    poll_character_save(); // ADR-2663: also when the Character Creator is closed
+    poll_character_save(); // ADR-2664: also when the Character Creator is closed
     draw_diagnostics_dialog();
     draw_about_dialog();
     draw_crash_notice();
