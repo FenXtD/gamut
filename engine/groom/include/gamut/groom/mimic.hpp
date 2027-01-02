@@ -23,6 +23,9 @@ struct MimicGroomOptions {
     std::uint32_t min_segments{16};    // guide segments; curled locks get more (up to 128) to keep their curl
     float points_per_turn{6.0f};       // guide points per lock curl turn
     float root_width_mm{0.07f};        // fibre width at the root (millimetres)
+    // ADR-2660: strands grow this far past the scalp mask's edge, thinning to nothing, as a real
+    // hairline grades from dense hair to vellus over about a centimetre. 0 stops at the mask.
+    float hairline_mm{12.0f};
     std::uint32_t seed{1};
 };
 

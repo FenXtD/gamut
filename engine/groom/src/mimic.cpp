@@ -143,6 +143,24 @@ Result<MimicGroom> mimic_groom(const anatomy::Body& body, const anatomy::mimic::
         const std::uint32_t src = sel.value().source_vertices[v];
         grow_on.mask[v] = src < mask.size() ? mask[src] : 0.0f;
     }
+    // A graded hairline: below the mask's edge the fill density falls off as (1 - d / reach)^2.
+    if (o.hairline_mm > 0) {
+        const float reach = o.hairline_mm * 1e-3f;
+        std::vector<Vec3> edge;
+        for (std::size_t v = 0; v < grow_on.mask.size(); ++v)
+            if (grow_on.mask[v] >= 0.5f) edge.push_back(grow_on.positions[v]);
+        const std::vector<float> base = grow_on.mask;
+        for (std::size_t v = 0; v < base.size() && !edge.empty(); ++v) {
+            if (base[v] >= 0.5f) continue;
+            float d2 = reach * reach;
+            for (const Vec3& e : edge) {
+                const Vec3 dv = grow_on.positions[v] - e;
+                d2 = std::min(d2, math::dot(dv, dv));
+            }
+            const float f = 1.0f - std::sqrt(d2) / reach;
+            grow_on.mask[v] = std::max(base[v], 0.5f * f * f);
+        }
+    }
     CurveSet curves{locks.points, locks.first, locks.normals, locks.width};
     curves.fill = true;
     auto layer = layer_from_curves(grow_on, curves, st, o.seed, "scalp");

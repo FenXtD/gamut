@@ -3,6 +3,7 @@
 #include "gamut/groom/curves.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <format>
 #include <limits>
@@ -150,12 +151,16 @@ void lock_strands(Layer& layer, const std::vector<float>& width, double total, c
             if (b1 + b2 > 1) b1 = 1 - b1, b2 = 1 - b2;
             const Vec3 a0 = sf.positions[sf.indices[t * 3]], a1 = sf.positions[sf.indices[t * 3 + 1]], a2 = sf.positions[sf.indices[t * 3 + 2]];
             const Vec3 root = a0 + (a1 - a0) * b1 + (a2 - a0) * b2;
-            // Nearest lock root (rings of cells until one is found), and whether a disc covers it.
-            std::uint32_t best = 0xFFFFFFFFu;
-            float best_d = 1e30f;
+            // The three nearest lock roots (rings of cells until three are found), and whether a
+            // disc covers the point. A fill strand far from one lock that followed only that lock
+            // would run parallel to it at a large offset and sink into the curved head; blended
+            // over three (weights 1/d^2, as the density groom's guide interpolation), its path
+            // passes through its own root.
+            std::array<std::pair<float, std::uint32_t>, 3> best{{{1e30f, 0xFFFFFFFFu}, {1e30f, 0xFFFFFFFFu}, {1e30f, 0xFFFFFFFFu}}};
             bool covered = false;
             const auto c = cell_of(root);
-            for (int ring = 1; ring <= 4 && best == 0xFFFFFFFFu; ++ring)
+            for (int ring = 1; ring <= 4 && best[2].second == 0xFFFFFFFFu; ++ring) {
+                best = {{{1e30f, 0xFFFFFFFFu}, {1e30f, 0xFFFFFFFFu}, {1e30f, 0xFFFFFFFFu}}};
                 for (int dx = -ring; dx <= ring; ++dx)
                     for (int dy = -ring; dy <= ring; ++dy)
                         for (int dz = -ring; dz <= ring; ++dz) {
@@ -164,18 +169,39 @@ void lock_strands(Layer& layer, const std::vector<float>& width, double total, c
                             for (const std::uint32_t g : it->second) {
                                 const float d = math::length(layer.guides[g].root - root);
                                 if (d < 0.5f * width[g]) covered = true;
-                                if (d < best_d) best_d = d, best = g;
+                                if (d < best[2].first) {
+                                    best[2] = {d, g};
+                                    if (best[2].first < best[1].first) std::swap(best[2], best[1]);
+                                    if (best[1].first < best[0].first) std::swap(best[1], best[0]);
+                                }
                             }
                         }
-            if (covered || best == 0xFFFFFFFFu) continue;
-            const Guide& gd = layer.guides[best];
-            const Vec3 tt = gd.points.size() > 1 ? safe_dir(gd.points[1] - gd.points[0], gd.normal) : gd.normal;
-            const Vec3 fa = root_frame_a(tt), fb = math::cross(tt, fa);
-            const Vec3 o = root - gd.root;
+            }
+            if (covered || best[0].second == 0xFFFFFFFFu) continue;
             Strand s;
-            s.guides = {best, best, best};
-            s.weights = {1.0f, 0.0f, 0.0f};
-            s.clump = best;
+            float wsum = 0;
+            for (std::size_t q = 0; q < 3; ++q) {
+                const bool valid = best[q].second != 0xFFFFFFFFu;
+                s.guides[q] = valid ? best[q].second : best[0].second;
+                s.weights[q] = valid ? 1.0f / (best[q].first * best[q].first + 1e-10f) : 0.0f;
+                wsum += s.weights[q];
+            }
+            for (float& w : s.weights) w /= wsum;
+            s.clump = best[0].second;
+            Vec3 r0{}, r1{};
+            for (std::size_t q = 0; q < 3; ++q) {
+                const Guide& gq = layer.guides[s.guides[q]];
+                r0 = r0 + gq.points[0] * s.weights[q];
+                r1 = r1 + (gq.points.size() > 1 ? gq.points[1] : gq.points[0] + gq.normal * 1e-3f) * s.weights[q];
+            }
+            // groom.cpp's make_frame(b1 - b0, reference_axis(g0, g1, t)).
+            const Vec3 tt = safe_dir(r1 - r0, layer.guides[s.guides[0]].normal);
+            const Vec3 r01 = layer.guides[s.guides[1]].points[0] - layer.guides[s.guides[0]].points[0];
+            const Vec3 ref = math::length(r01) > 1e-7f ? r01 : perpendicular_of(tt);
+            Vec3 fa = ref - tt * math::dot(ref, tt);
+            fa = math::length(fa) > 1e-6f ? math::normalize(fa) : perpendicular_of(tt);
+            const Vec3 fb = math::cross(tt, fa);
+            const Vec3 o = root - r0;
             s.offset = {math::dot(o, fa), math::dot(o, tt), math::dot(o, fb)};
             s.length = 1.0f;
             s.width = 0.8f + 0.4f * uniform();

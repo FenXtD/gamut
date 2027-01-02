@@ -89,19 +89,21 @@ void review(const anatomy::Body& body, const std::vector<float>& mask, bool debu
             }
             if (!ok) continue;
             Vec3 nrm = math::normalize(math::cross(p[1] - p[0], p[2] - p[0]));
-            Vec3 tint{1, 1, 1};
-            if (skin && !mask.empty()) {
-                const std::uint32_t* ix = &body.indices[part.first_index + i];
-                const float m = (mask[ix[0]] + mask[ix[1]] + mask[ix[2]]) / 3.0f;
-                if (debug_mask) tint = Vec3{1, 1, 1} * (1 - m) + Vec3{0.3f, 1.4f, 0.3f} * m;
-                else { // the bake's scalp tone under hair (ADR-0622): dark hair colour where the mask is solid
-                    const float solid = std::clamp((m - 0.8f) / 0.2f, 0.0f, 1.0f);
-                    tint = Vec3{1, 1, 1} * (1 - solid) + Vec3{0.03f, 0.03f, 0.03f} * solid;
-                }
-            }
+            // Per-pixel scalp mask (the bake samples it smoothly; a per-triangle tint steps).
+            float mv[3] = {0, 0, 0};
+            const bool tinted = skin && !mask.empty();
+            if (tinted)
+                for (int k = 0; k < 3; ++k) mv[k] = mask[body.indices[part.first_index + i + k]];
             if (math::dot(nrm, eye - p[0]) < 0) nrm = nrm * -1.0f;
             const float lam = std::max(0.0f, math::dot(nrm, ldir * -1.0f));
-            const Vec3 col = alb * tint * (0.18f + 0.9f * lam);
+            const Vec3 lit = alb * (0.18f + 0.9f * lam);
+            const auto shade = [&](float m) {
+                if (!tinted) return lit;
+                if (debug_mask) return lit * (Vec3{1, 1, 1} * (1 - m) + Vec3{0.3f, 1.4f, 0.3f} * m);
+                // the bake's scalp tone under hair (ADR-0622): dark hair colour where the mask is solid
+                const float solid = std::clamp((m - 0.6f) / 0.35f, 0.0f, 1.0f);
+                return lit * (Vec3{1, 1, 1} * (1 - solid) + Vec3{0.03f, 0.03f, 0.03f} * solid);
+            };
             const int x0 = std::max(0, int(std::floor(std::min({sx[0], sx[1], sx[2]})))), x1 = std::min(int(n) - 1, int(std::ceil(std::max({sx[0], sx[1], sx[2]}))));
             const int y0 = std::max(0, int(std::floor(std::min({sy[0], sy[1], sy[2]})))), y1 = std::min(int(n) - 1, int(std::ceil(std::max({sy[0], sy[1], sy[2]}))));
             const float area = (sx[1] - sx[0]) * (sy[2] - sy[0]) - (sx[2] - sx[0]) * (sy[1] - sy[0]);
@@ -116,7 +118,7 @@ void review(const anatomy::Body& body, const std::vector<float>& mask, bool debu
                     const float z = w0 * sz[0] + w1 * sz[1] + w2 * sz[2];
                     const std::size_t o = std::size_t(y) * n + x;
                     if (z < 0 || z >= depth[o]) continue;
-                    depth[o] = z, img[o] = col;
+                    depth[o] = z, img[o] = shade(w0 * mv[0] + w1 * mv[1] + w2 * mv[2]);
                 }
         }
     }
