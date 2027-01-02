@@ -147,6 +147,10 @@ namespace gamut::cvar {
 class Registry;
 }
 
+namespace gamut::graph {
+struct ProceduralMesh;
+}
+
 namespace gamut::script {
 
 struct ScriptComponent {
@@ -186,6 +190,10 @@ struct HostOptions {
     // Empty: reads the UUID from `<assets_root>/<path>.meta`. Players pass one backed by the
     // asset database (exported games have no .meta files).
     std::function<Result<Uuid>(std::string_view path)> asset_resolver;
+    // The local-space triangles of an entity's MeshRenderer, for Mesh Surface nodes in
+    // `procgen.evaluate` (ADR-2701; procgen::MeshDataSource). Empty: Mesh Surface finds no mesh.
+    // Players pass one backed by the asset database.
+    std::function<bool(scene::Scene& scene, scene::Entity entity, graph::ProceduralMesh& local)> procedural_mesh_data;
     // Folder behind the `save` API (empty: saves unavailable) and the game's save data version
     // (the project's "save_version").
     std::filesystem::path save_directory;

@@ -77,6 +77,7 @@ void Editor::start_editor_clients() {
             script::HostOptions so;
             so.assets_root = db_->assets_dir();
             so.watch_files = false; // the host's script host follows file edits
+            so.procedural_mesh_data = procedural_graph_settings().mesh_data; // ADR-2701
             so.input_map = project_->settings().input;
             so.save_version = project_->settings().save_version;
             so.default_locale = project_->settings().default_locale;

@@ -17,5 +17,12 @@ namespace gamut::player {
 // `db` must outlive the settings.
 [[nodiscard]] procgen::ProceduralGraphSettings game_procedural_graph_settings(const fs::Path& assets_dir,
                                                                               assets::AssetDatabase* db);
+// The static-mesh geometry behind Mesh Surface nodes (ADR-2519): the settings' mesh_data and
+// script::HostOptions::procedural_mesh_data (ADR-2701). `db` must outlive it.
+[[nodiscard]] procgen::MeshDataSource game_procedural_mesh_data(assets::AssetDatabase* db);
+// One entity's static-mesh geometry from `db` (nullptr: none), for hosts whose database opens
+// after they hand out the callback.
+[[nodiscard]] bool load_procedural_mesh(scene::Scene& scene, scene::Entity entity, assets::AssetDatabase* db,
+                                        graph::ProceduralMesh& local);
 
 } // namespace gamut::player

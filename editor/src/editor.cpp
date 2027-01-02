@@ -2280,6 +2280,7 @@ void Editor::start_play(std::uint64_t seed, bool networked) {
         so.assets_root = db_->assets_dir();
         so.watch_files = seed == 0; // captures need the scripts they were recorded with
         so.trace_graphs = true;     // the Graph Editor highlights running nodes (ADR-0060)
+        so.procedural_mesh_data = procedural_graph_settings().mesh_data; // procgen.evaluate Mesh Surface (ADR-2701)
         so.random_seed = seed;
         so.debugger = true; // breakpoints and stepping in the Script Debugger panel (ADR-0106)
         make_play_cvars();

@@ -357,6 +357,7 @@ Result<PlayerReport> run(const PlayerOptions& o) {
     else if (!o.record.empty()) so.random_seed = recording.seed;
     else so.random_seed = o.random_seed ? o.random_seed : (o.max_frames ? kFixedRunSeed : 0);
     so.assets_root = (*db)->assets_dir();
+    so.procedural_mesh_data = game_procedural_mesh_data(db->get()); // procgen.evaluate Mesh Surface (ADR-2701)
     so.watch_files = o.hot_reload && !packaged;
     so.input_map = proj->settings().input;
     so.save_version = proj->settings().save_version;

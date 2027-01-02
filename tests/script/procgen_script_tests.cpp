@@ -121,6 +121,58 @@ TEST_CASE("script: procgen.evaluate returns named point attributes (ADR-2510)") 
     )") == "4 nil");
 }
 
+TEST_CASE("script: procgen.evaluate scatters over scene meshes given mesh data (ADR-2701)") {
+    graph::ScriptGraph g;
+    g.domain = graph::GraphDomain::Procedural;
+    const std::uint32_t surface = g.add_node("pcg.mesh_surface");
+    g.node(surface)->inputs.set("mesh", json::Value("Slab"));
+    g.node(surface)->inputs.set("count", json::Value(40.0));
+    const std::uint32_t out = g.add_node(std::string(graph::kProceduralOutputNode));
+    REQUIRE(g.connect(surface, "points", out, "points"));
+    GraphDir d;
+    d.write("world/slab.vpcg", graph::serialize_graph(g));
+    scene::Scene s;
+    const scene::Entity slab = s.create("Slab");
+    s.world().add<scene::MeshRendererComponent>(slab);
+    s.world().get<scene::Transform>(slab)->position = {10.0f, 3.0f, 0.0f};
+    // Without mesh data (a host that cannot load meshes) Mesh Surface says so.
+    {
+        auto host = host_for(d);
+        auto r = host->eval(R"(return #procgen.evaluate("world/slab.vpcg"))", &s);
+        REQUIRE_FALSE(r.ok());
+        CHECK(r.error().message.find("no meshes are available") != std::string::npos);
+    }
+    // With it: a 2 x 2 m quad on its local XZ plane, moved to the entity's transform.
+    script::HostOptions o;
+    o.assets_root = d.path;
+    int calls = 0;
+    o.procedural_mesh_data = [&](scene::Scene&, scene::Entity e, graph::ProceduralMesh& local) {
+        ++calls;
+        if (e != slab) return false;
+        local.positions = {{-1, 0, -1}, {1, 0, -1}, {1, 0, 1}, {-1, 0, 1}};
+        local.indices = {0, 2, 1, 0, 3, 2};
+        return true;
+    };
+    auto host = script::ScriptHost::create(o);
+    REQUIRE(host.ok());
+    CHECK(eval_str(**host, R"(
+        local pts = procgen.evaluate("world/slab.vpcg")
+        for _, p in pts do
+            if p.position.x < 9 or p.position.x > 11 or math.abs(p.position.y - 3) > 1e-4
+                or p.position.z < -1 or p.position.z > 1 then return "off the slab" end
+        end
+        return tostring(#pts)
+    )",
+                   &s) == "40");
+    CHECK(calls > 0);
+    // A name that is not a mesh still errors, naming it.
+    g.node(surface)->inputs.set("mesh", json::Value("Nothing"));
+    d.write("world/none.vpcg", graph::serialize_graph(g));
+    auto r = (*host)->eval(R"(return #procgen.evaluate("world/none.vpcg"))", &s);
+    REQUIRE_FALSE(r.ok());
+    CHECK(r.error().message.find("no mesh named 'Nothing'") != std::string::npos);
+}
+
 TEST_CASE("script: procgen.point reads what a spawned object's point carried (ADR-2690)") {
     graph::ScriptGraph g;
     g.domain = graph::GraphDomain::Procedural;

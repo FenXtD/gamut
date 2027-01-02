@@ -2645,6 +2645,10 @@ struct Headless {
         so.random_seed = random_seed;
         so.debugger = debugger;
         so.project_root = proj->root();
+        // procgen.evaluate Mesh Surface (ADR-2701); the asset database opens below.
+        so.procedural_mesh_data = [this](scene::Scene& target, scene::Entity e, graph::ProceduralMesh& local) {
+            return player::load_procedural_mesh(target, e, db.get(), local);
+        };
         so.virtual_modules = std::move(virtual_modules);
         so.bridge_launcher = [project = &*proj, save_dir = so.save_directory](std::string_view name) {
             return project::bridge_launch(*project, name, save_dir);

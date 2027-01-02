@@ -38,16 +38,28 @@ procgen::ProceduralGraphSettings game_procedural_graph_settings(const fs::Path& 
         return scene::load_prefab_file(db->source_path(*rec));
     };
     // Mesh Surface nodes scatter over any static MeshRenderer's CPU geometry (ADR-2519).
-    s.mesh_data = [db](scene::Scene& target, scene::Entity e, graph::ProceduralMesh& local) {
-        auto mesh = runtime::static_mesh_data(target, e, db);
-        if (!mesh) return false;
-        local.positions.reserve(mesh->vertices.size());
-        for (const render::Vertex3D& v : mesh->vertices)
-            local.positions.push_back(v.position);
-        local.indices = std::move(mesh->indices);
-        return true;
-    };
+    s.mesh_data = game_procedural_mesh_data(db);
     return s;
+}
+
+bool load_procedural_mesh(scene::Scene& scene, scene::Entity entity, assets::AssetDatabase* db,
+                          graph::ProceduralMesh& local) {
+    if (!db) return false;
+    auto mesh = runtime::static_mesh_data(scene, entity, db);
+    if (!mesh) return false;
+    local.positions.clear();
+    local.positions.reserve(mesh->vertices.size());
+    for (const render::Vertex3D& v : mesh->vertices)
+        local.positions.push_back(v.position);
+    local.indices = std::move(mesh->indices);
+    return true;
+}
+
+procgen::MeshDataSource game_procedural_mesh_data(assets::AssetDatabase* db) {
+    if (!db) return {};
+    return [db](scene::Scene& target, scene::Entity e, graph::ProceduralMesh& local) {
+        return load_procedural_mesh(target, e, db, local);
+    };
 }
 
 } // namespace gamut::player
