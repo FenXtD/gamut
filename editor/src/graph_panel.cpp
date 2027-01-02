@@ -426,8 +426,10 @@ Result<std::uint32_t> Editor::generate_procedural_graph(std::uint32_t seed) {
     scene::Scene& s = active_scene();
     graph::ProceduralContext ctx;
     ctx.seed = seed;
-    ctx.surface = procedural_graph_settings().surface(s); // the terrain; none: points keep their height
+    const procgen::ProceduralGraphSettings settings = procedural_graph_settings();
+    ctx.surface = settings.surface(s);                    // the terrain; none: points keep their height
     ctx.splines = procgen::scene_spline_lookup(s);        // Spline nodes name Spline entities (ADR-2505)
+    ctx.meshes = procgen::scene_mesh_lookup(s, settings.mesh_data); // Mesh Surface nodes (ADR-2519, ADR-2682)
     ctx.volumes = procgen::scene_volume_lookup(s);        // Volume nodes name Procedural Volume entities (ADR-2681)
     const graph::ProceduralResult result = graph::evaluate_procedural_graph(graph_, ctx);
     if (!result.ok()) return make_error(ErrorCode::InvalidArgument, result.error_text());

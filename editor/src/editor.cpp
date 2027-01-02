@@ -17,6 +17,7 @@
 #include "gamut/platform/platform.hpp"
 #include "gamut/render/device_class.hpp"
 #include "gamut/runtime/physics_ground_probe.hpp"
+#include "gamut/runtime/scene_lightmap.hpp"
 #include "gamut/procgen/city.hpp"
 #include "gamut/project/starter_materials.hpp"
 #include "gamut/gameplay/gameplay.hpp"
@@ -1155,6 +1156,17 @@ procgen::ProceduralGraphSettings Editor::procedural_graph_settings() const {
             hit.normal = sample->normal;
             return true;
         };
+    };
+    // Mesh Surface nodes scatter over a static MeshRenderer's CPU geometry, as in the player
+    // (ADR-2519); without it Studio reported "no meshes" for graphs that work in a build (ADR-2682).
+    ps.mesh_data = [this](scene::Scene& target, scene::Entity e, graph::ProceduralMesh& local) {
+        auto mesh = runtime::static_mesh_data(target, e, db_.get());
+        if (!mesh) return false;
+        local.positions.reserve(mesh->vertices.size());
+        for (const render::Vertex3D& v : mesh->vertices)
+            local.positions.push_back(v.position);
+        local.indices = std::move(mesh->indices);
+        return true;
     };
     return ps;
 }

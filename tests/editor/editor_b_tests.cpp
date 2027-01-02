@@ -293,6 +293,74 @@ TEST_CASE("editor: procedural graphs are created, opened with their own nodes an
     h.frames(2);
 }
 
+TEST_CASE("editor: Generate previews Mesh Surface over scene meshes and Volume Sampler in volumes (ADR-2682)") {
+    GAMUT_REQUIRE_GPU_OR_SKIP();
+    Harness h;
+    REQUIRE(h.init());
+    REQUIRE(h.ed->create_project(h.dir / "Moss", "Moss", "3d").ok());
+    h.frames(2);
+    auto& ed = *h.ed;
+    auto id = ed.create_procedural_graph();
+    REQUIRE(id.ok());
+    REQUIRE(ed.open_graph_editor(*id).ok());
+    // Keep only the Output, then feed it from one source node.
+    std::uint32_t out = 0;
+    std::vector<std::uint32_t> others;
+    for (const auto& node : ed.editing_graph().nodes) {
+        if (node.type == graph::kProceduralOutputNode)
+            out = node.id;
+        else
+            others.push_back(node.id);
+    }
+    REQUIRE(out != 0);
+    for (const std::uint32_t n : others)
+        REQUIRE(ed.graph_remove_node(n));
+    const std::uint32_t moss = ed.graph_add_node("pcg.mesh_surface", 0, 0);
+    REQUIRE(moss != 0);
+    REQUIRE(ed.graph_set_literal(moss, "mesh", json::Value(std::string("Rock"))));
+    REQUIRE(ed.graph_set_literal(moss, "count", json::Value(20.0)));
+    REQUIRE(ed.graph_connect(moss, "points", out, "points"));
+
+    Scene& s = ed.edit_scene();
+    const Entity rock = ed.create_entity(editor::Primitive::Cube);
+    s.world().get<scene::Name>(rock)->value = "Rock";
+    s.world().get<scene::Transform>(rock)->position = {5, 0, 0};
+    auto n = ed.generate_procedural_graph();
+    REQUIRE_MESSAGE(n.ok(), n.error().message);
+    CHECK(*n == 20);
+    const auto preview_points = [&] {
+        std::vector<math::Vec3> pts;
+        s.world().each<scene::Name>([&](Entity e, scene::Name& name) {
+            if (name.value.starts_with("Procedural: "))
+                for (const Entity k : s.children(e))
+                    pts.push_back(s.world_matrix(k).transform_point({}));
+        });
+        return pts;
+    };
+    for (const math::Vec3 p : preview_points()) { // on the unit cube's faces around (5, 0, 0)
+        const math::Vec3 l = p - math::Vec3{5, 0, 0};
+        CHECK(std::max({std::abs(l.x), std::abs(l.y), std::abs(l.z)}) == doctest::Approx(0.5f).epsilon(1e-3));
+    }
+
+    // A Procedural Volume entity: 3 x 3 x 3 lattice points at spacing 1.
+    REQUIRE(ed.graph_remove_node(moss));
+    const std::uint32_t fill = ed.graph_add_node("pcg.volume_sample", 0, 0);
+    REQUIRE(fill != 0);
+    REQUIRE(ed.graph_set_literal(fill, "volume", json::Value(std::string("Cloud"))));
+    REQUIRE(ed.graph_connect(fill, "points", out, "points"));
+    const Entity cloud = ed.create_entity(editor::Primitive::Empty);
+    s.world().get<scene::Name>(cloud)->value = "Cloud";
+    s.world().get<scene::Transform>(cloud)->position = {10, 0, 0};
+    s.world().add<procgen::ProceduralVolumeComponent>(cloud).size = {2.5f, 2.5f, 2.5f};
+    n = ed.generate_procedural_graph();
+    REQUIRE_MESSAGE(n.ok(), n.error().message);
+    CHECK(*n == 27);
+    for (const math::Vec3 p : preview_points())
+        CHECK(std::abs(p.x - 10.0f) <= 1.0001f);
+    ed.clear_procedural_preview();
+    h.frames(2);
+}
+
 TEST_CASE("editor: terrain is created as an asset and entity, collides in play mode and undoes") {
     GAMUT_REQUIRE_GPU_OR_SKIP();
     Harness h;
