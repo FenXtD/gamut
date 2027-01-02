@@ -6,7 +6,6 @@
 #include "gamut/core/process.hpp"
 
 #include <algorithm>
-#include <array>
 #include <cstring>
 #include <format>
 #include <fstream>
@@ -30,8 +29,10 @@ alignas(16) volatile unsigned char g_key_slot[kEmbeddedKeySlotBytes] = {
     'G', 'a', 'm', 'u', 't', 'P', 'a', 'c', 'k', 'K', 'e', 'y', 'S', 'l', 'o', 't',
 };
 
-constexpr std::array<char, kMarkerBytes> kReversedMarker{'t', 'o', 'l', 'S', 'y', 'e', 'K', 'k',
-                                                         'c', 'a', 'P', 't', 'u', 'm', 'a', 'G'};
+// Volatile, so the optimiser cannot fold the reversal back into a "GamutPackKeySlot" constant in
+// read-only data (GCC 15 at -O2 does, which gave the player a second match).
+volatile const char kReversedMarker[kMarkerBytes] = {'t', 'o', 'l', 'S', 'y', 'e', 'K', 'k',
+                                                     'c', 'a', 'P', 't', 'u', 'm', 'a', 'G'};
 
 std::string quote_argument(const std::string& a) {
     if (!a.empty() && a.find_first_of(" \t\"'\\") == std::string::npos) return a;
@@ -45,7 +46,11 @@ std::string quote_argument(const std::string& a) {
 
 } // namespace
 
-std::string embedded_key_marker() { return {kReversedMarker.rbegin(), kReversedMarker.rend()}; }
+std::string embedded_key_marker() {
+    std::string m(kMarkerBytes, '\0');
+    for (std::size_t i = 0; i < kMarkerBytes; ++i) m[i] = kReversedMarker[kMarkerBytes - 1 - i];
+    return m;
+}
 
 std::optional<pack::PublicKey> embedded_pack_key() noexcept {
     pack::PublicKey key{};
