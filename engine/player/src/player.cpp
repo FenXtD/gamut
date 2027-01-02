@@ -1230,6 +1230,7 @@ Result<PlayerReport> run(const PlayerOptions& o) {
                 for (const auto& q : changes.sequences) sequencer_system.reload(q);
                 if (!changes.string_tables.empty()) (void)(*scripts)->reload_localization();
                 if (!changes.procedural_graphs.empty()) procedural_graphs.reload(); // ADR-2686
+                procedural_graphs.assets_changed(changes.prefabs); // graph-placed instances follow the edit (ADR-2702)
                 report.assets_reloaded += changes.reimported.size() + changes.audio.size() + changes.prefabs.size() +
                                           changes.materials.size() + changes.shaders.size() +
                                           changes.sprite_sheets.size() + changes.tilesets.size() +

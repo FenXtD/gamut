@@ -5,6 +5,7 @@
 #include "gamut/gameplay/spline.hpp"
 #include "gamut/procgen/pcg.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <format>
@@ -733,6 +734,99 @@ TEST_CASE(
     CHECK(procgen::procedural_volume_outline(v, at, lines) == 0);
     v.size = {std::numeric_limits<float>::quiet_NaN(), 1, 1};
     CHECK(procgen::procedural_volume_outline(v, at, lines) == 0);
+}
+
+// ADR-2702: an edited prefab's objects are spawned again from the new version; the rest are kept.
+TEST_CASE("pcg: a changed prefab respawns only its objects") {
+    procgen::register_components();
+    scene::Scene src;
+    const Entity root = src.create("Tree");
+    (void)src.create("Leaves", root);
+    scene::Prefab tree = scene::make_prefab(src, root);
+    const Uuid tree_id = Uuid::generate();
+    // Six trees and six rocks.
+    graph::ScriptGraph g;
+    g.domain = GraphDomain::Procedural;
+    const auto grid_of = [&](float x) {
+        const std::uint32_t grid = g.add_node("pcg.grid");
+        g.node(grid)->inputs.set("count_x", json::Value(3.0));
+        g.node(grid)->inputs.set("count_z", json::Value(2.0));
+        g.node(grid)->inputs.set("origin",
+                                 json::Value(json::Array{json::Value(x), json::Value(0.0), json::Value(0.0)}));
+        return grid;
+    };
+    const std::uint32_t trees = g.add_node("pcg.asset");
+    g.node(trees)->inputs.set("asset", json::Value("prefabs/tree.vprefab"));
+    const std::uint32_t rocks = g.add_node("pcg.asset");
+    g.node(rocks)->inputs.set("asset", json::Value("prefabs/rock.vprefab"));
+    REQUIRE(g.connect(grid_of(0.0f), "points", trees, "points"));
+    REQUIRE(g.connect(grid_of(20.0f), "points", rocks, "points"));
+    const std::uint32_t merge = g.add_node("pcg.merge");
+    REQUIRE(g.connect(trees, "points", merge, "a"));
+    REQUIRE(g.connect(rocks, "points", merge, "b"));
+    const std::uint32_t out = g.add_node(std::string(graph::kProceduralOutputNode));
+    REQUIRE(g.connect(merge, "points", out, "points"));
+    const Uuid rock_id = Uuid::generate();
+    scene::Scene rsrc;
+    const scene::Prefab rock = scene::make_prefab(rsrc, rsrc.create("Rock"));
+    procgen::ProceduralGraphSettings settings;
+    settings.loader = [&](std::string_view) -> Result<std::string> { return graph::serialize_graph(g); };
+    settings.resolve = [&](std::string_view path) {
+        return path == "prefabs/tree.vprefab" ? tree_id : path == "prefabs/rock.vprefab" ? rock_id : Uuid{};
+    };
+    settings.prefabs = [&](const Uuid& id) -> Result<scene::Prefab> {
+        if (id == tree_id) return tree;
+        if (id == rock_id) return rock;
+        return make_error(ErrorCode::NotFound, "no such prefab");
+    };
+    procgen::ProceduralGraphSystem sys(settings);
+    scene::Scene s;
+    const Entity owner = s.create("Grove");
+    s.world().add<procgen::ProceduralGraphComponent>(owner).graph = "world/g.vpcg";
+    REQUIRE(sys.update(s) == 1);
+    REQUIRE(sys.stats().points == 12);
+    const auto kids_named = [&](std::string_view child) {
+        std::vector<Entity> v;
+        for (const Entity e : s.children(owner))
+            for (const Entity c : s.children(e))
+                if (s.world().get<scene::Name>(c)->value == child) v.push_back(e);
+        return v;
+    };
+    const std::vector<Entity> before = s.children(owner);
+    REQUIRE(kids_named("Leaves").size() == 6);
+
+    // Nothing changed: no rebuild.
+    CHECK(sys.update(s) == 0);
+    // An unrelated file changed: a rebuild that keeps every object.
+    const std::vector<std::string> other{"prefabs/bench.vprefab"};
+    sys.assets_changed(other);
+    CHECK(sys.update(s) == 1);
+    CHECK(sys.stats().reused == 12);
+    CHECK(s.children(owner) == before);
+
+    // The tree prefab gains a trunk: its six objects are spawned again from the new version, the
+    // rocks are kept.
+    (void)src.create("Trunk", root);
+    tree = scene::make_prefab(src, root);
+    const std::vector<std::string> edited{"prefabs/tree.vprefab"};
+    sys.assets_changed(edited);
+    CHECK(sys.update(s) == 1);
+    CHECK(sys.stats().points == 12);
+    CHECK(sys.stats().reused == 6);
+    CHECK(kids_named("Trunk").size() == 6);
+    CHECK(kids_named("Leaves").size() == 6);
+    std::size_t kept = 0;
+    for (const Entity e : s.children(owner))
+        kept += std::count(before.begin(), before.end(), e);
+    CHECK(kept == 6);
+    for (const Entity e : kids_named("Trunk"))
+        CHECK(std::count(before.begin(), before.end(), e) == 0);
+    // Later rebuilds keep the new objects.
+    const std::vector<Entity> after = s.children(owner);
+    sys.reload();
+    CHECK(sys.update(s) == 1);
+    CHECK(sys.stats().reused == 12);
+    CHECK(s.children(owner) == after);
 }
 
 TEST_CASE("pcg: rebuilds keep the objects of surviving points and move them (ADR-2693)") {

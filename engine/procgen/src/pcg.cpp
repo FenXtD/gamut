@@ -122,6 +122,9 @@ PcgSpawnStats spawn_procedural_points(scene::Scene& scene, Entity parent, const 
         std::uint64_t h = fnv1a64(asset);
         h = fnv1a64(asset.empty() ? std::string_view(options.default_primitive) : std::string_view(),
                     h ^ 0x9E3779B97F4A7C15ull);
+        // Revision 0 leaves the key as before, so untouched assets keep their objects (ADR-2702).
+        if (const std::uint64_t rev = !asset.empty() && options.asset_revision ? options.asset_revision(asset) : 0)
+            h ^= (rev + 0x632BE59BD9B4E019ull) * 0xD6E8FEB86659FD93ull;
         sources[a] = h ^ (options.generation * 0xBF58476D1CE4E5B9ull);
     }
     const auto reuse_key = [](std::uint64_t source, std::uint32_t seed) {
@@ -266,6 +269,13 @@ void ProceduralGraphSystem::reload() {
     cache_.clear();
     reads_.clear();
     ++revision_;
+}
+
+void ProceduralGraphSystem::assets_changed(std::span<const std::string> paths) {
+    if (paths.empty()) return;
+    for (const std::string& p : paths)
+        ++asset_revisions_[p];
+    ++revision_; // graphs are unchanged; only the rebuild (and its reuse keys) is needed
 }
 
 Result<std::shared_ptr<const graph::ScriptGraph>> ProceduralGraphSystem::graph(const std::string& path) {
@@ -580,6 +590,11 @@ std::uint32_t ProceduralGraphSystem::update(scene::Scene& scene) {
         options.prefabs = settings_.prefabs;
         options.default_primitive = c.default_primitive;
         options.reuse = true; // graph edits and reloads too: surviving points keep their objects (ADR-2693)
+        if (!asset_revisions_.empty())
+            options.asset_revision = [this](std::string_view asset) -> std::uint64_t {
+                const auto it = asset_revisions_.find(std::string(asset));
+                return it == asset_revisions_.end() ? 0 : it->second;
+            };
         const PcgSpawnStats spawned = spawn_procedural_points(scene, owner, result, options);
         stats_.points += spawned.spawned;
         stats_.reused += spawned.reused;

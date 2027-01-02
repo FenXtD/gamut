@@ -66,6 +66,10 @@ struct PcgSpawnOptions {
     // are destroyed. Needs point_data. Other transient children are left alone.
     bool reuse{false};
     std::uint64_t generation{0}; // bump to stop reusing objects (e.g. after assets change)
+    // A number per Set Asset path that changes when that asset's file does (ADR-2702): objects
+    // spawned from an older revision are spawned again rather than kept, so an edited prefab
+    // shows its new version. Empty: every asset counts as unchanged.
+    std::function<std::uint64_t(std::string_view asset)> asset_revision;
 };
 
 struct PcgSpawnStats {
@@ -189,6 +193,10 @@ public:
     // Forgets loaded graphs and rebuilds every component on the next update (after .vpcg files
     // or the terrain changed).
     void reload();
+    // The asset files at `paths` (project-relative, as Set Asset names them; usually changed
+    // prefabs from hot reload) changed (ADR-2702): every component rebuilds on the next update,
+    // and the objects spawned from those assets are spawned again while the rest are kept.
+    void assets_changed(std::span<const std::string> paths);
     [[nodiscard]] const ProceduralGraphStats& stats() const noexcept { return stats_; }
 
 private:
@@ -205,6 +213,7 @@ private:
     [[nodiscard]] const Reads* reads(const std::string& path) const;
     std::unordered_map<std::string, Reads> reads_;
     std::unordered_map<std::string, std::shared_ptr<const graph::ScriptGraph>> cache_;
+    std::unordered_map<std::string, std::uint64_t> asset_revisions_; // ADR-2702
     std::uint64_t revision_{1};
     ProceduralGraphStats stats_;
     // Budget and settling state (ADR-2687): updates run, the update each stale component was
