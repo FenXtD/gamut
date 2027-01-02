@@ -44,5 +44,19 @@ Modifications for format 2 (2027-01-02, ADR-2630):
      not stored.
   9. The semantic sampler's identity and expression decoder weights stored as float32 layers.
 
+Expression mapper (2027-01-02, ADR-2633):
+engine/anatomy/data/gnm_expression_mapper.bin is a derived work of the GNM OpenXR Expression
+Mapper v4.0, Copyright 2026 Google LLC, Apache License 2.0 (model card at
+https://huggingface.co/google/gnm-expression-mapper-v4 applies the same licence).
+Weights:    https://huggingface.co/google/gnm-expression-mapper-v4,
+            v4_0/tflite/gnm_head_pca_to_openxr/model.tflite
+            SHA-256 3ad858ea7c74dc6f01af3a76f442717d99de555d19616254a2271d0b5df97ea1
+            and metadata.json SHA-256 d331bceff88edda9d328d1fc5cb475f98cbacd958048ee989dd0df0cfb95f367
+Tool:       tools/anatomy/bake_gnm_expression_mapper.py (deterministic)
+Reference:  tests/data/anatomy/gnm_expression_mapper_reference.bin holds LiteRT's own outputs.
+Modifications: the layer weights read from the TFLite graph and stored as float32 tensors with
+  the output names; the graph's scalar output scale folded into the per-output scale. No TFLite
+  file is redistributed.
+
 GNM's model card notes that the training scans come mostly from adult North American and
 European cohorts and that the model is textureless geometry only.

@@ -56,6 +56,19 @@ add_custom_command(OUTPUT ${_gamut_gnm_embedded}
     VERBATIM)
 set_source_files_properties(${_gamut_gnm_embedded} PROPERTIES OBJECT_DEPENDS ${_gamut_gnm_asset})
 
+# GNM's learned PCA -> OpenXR expression mapper (ADR-2633): google/gnm-expression-mapper-v4
+# (Apache-2.0, see third_party/gnm), baked by tools/anatomy/bake_gnm_expression_mapper.py.
+set(_gamut_gnmx_asset ${CMAKE_CURRENT_SOURCE_DIR}/data/gnm_expression_mapper.bin)
+set(_gamut_gnmx_embedded ${CMAKE_CURRENT_BINARY_DIR}/generated/anatomy_gnm_expression_mapper.cpp)
+add_custom_command(OUTPUT ${_gamut_gnmx_embedded}
+    COMMAND ${CMAKE_COMMAND} -DINPUT=${_gamut_gnmx_asset} -DOUTPUT=${_gamut_gnmx_embedded}
+            -DSYMBOL=kGnmExpressionMapper -DNAMESPACE=gamut::anatomy::embedded -DMODE=${_gamut_anatomy_embed}
+            -P ${PROJECT_SOURCE_DIR}/cmake/EmbedBinary.cmake
+    DEPENDS ${_gamut_gnmx_asset} ${PROJECT_SOURCE_DIR}/cmake/EmbedBinary.cmake
+    COMMENT "Embedding the GNM expression mapper"
+    VERBATIM)
+set_source_files_properties(${_gamut_gnmx_embedded} PROPERTIES OBJECT_DEPENDS ${_gamut_gnmx_asset})
+
 # ufbx (FBX/OBJ loader, ADR-0173) is third-party C code: built without Gamut warning flags.
 # Used here for FBX motion capture (ADR-1140); engine/assets defines and links the same target.
 if(NOT TARGET gamut_ufbx)
@@ -68,8 +81,8 @@ gamut_add_module(anatomy
     SOURCES src/anatomy.cpp src/face.cpp src/glb.cpp src/measure.cpp src/pose.cpp src/mimic.cpp src/mimic_mouth.cpp src/mimic_solve.cpp src/mimic_creator.cpp src/mimic_heritage.cpp src/mimic_design_tools.cpp src/mimic_skin.cpp src/mimic_lashes.cpp src/mimic_adnexa.cpp src/mimic_brows.cpp src/mimic_lod.cpp src/mimic_correctives.cpp src/mimic_hair.cpp src/mimic_beard.cpp src/mimic_appearance.cpp src/mimic_photo_fit.cpp src/mimic_conform.cpp src/mimic_texture_transfer.cpp src/mimic_accessories.cpp src/mimic_wrinkles.cpp src/mimic_creases.cpp src/mimic_face_joints.cpp
     src/mimic_muscles.cpp src/mimic_age.cpp
     src/mimic_toes.cpp src/mimic_nails.cpp src/mimic_body_detail.cpp src/mimic_genitals.cpp src/subdivide.cpp src/capture.cpp src/capture_fbx.cpp src/capture_contacts.cpp src/capture_root.cpp src/live_face.cpp
-        src/tissue.cpp src/tissue_character.cpp src/tissue_jiggle.cpp src/mimic_wardrobe.cpp src/mimic_drape.cpp src/gnm_head.cpp src/gnm_capture.cpp src/mimic_gnm.cpp
-            ${_gamut_anatomy_embedded} ${_gamut_mimic_embedded} ${_gamut_corr_embedded} ${_gamut_gnm_embedded}
+        src/tissue.cpp src/tissue_character.cpp src/tissue_jiggle.cpp src/mimic_wardrobe.cpp src/mimic_drape.cpp src/gnm_head.cpp src/gnm_capture.cpp src/gnm_expression_mapper.cpp src/mimic_gnm.cpp
+            ${_gamut_anatomy_embedded} ${_gamut_mimic_embedded} ${_gamut_corr_embedded} ${_gamut_gnm_embedded} ${_gamut_gnmx_embedded}
     DEPS GAMUT::Core
     PRIVATE_DEPS gamut_ufbx gamut_enet)
 target_include_directories(gamut_anatomy PRIVATE ${PROJECT_SOURCE_DIR}/third_party/stb)

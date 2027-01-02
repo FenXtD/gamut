@@ -12,3 +12,13 @@
   the landmark tracker `google/glr-v4` `v4_0/tflite/glr_head_small` (EDGE_XXS, SHA-256
   3bc19356...b174), on CPU (LiteRT/XNNPACK). All 90 frames were tracked. The file was written
   before the tool recorded face boxes, so its `box` fields are `null` (readers ignore them).
+
+## gnm_expression_mapper_reference.bin
+
+Inputs and Google's LiteRT outputs of the GNM OpenXR expression mapper
+(https://huggingface.co/google/gnm-expression-mapper-v4, `v4_0/tflite/gnm_head_pca_to_openxr`,
+Apache-2.0; see third_party/gnm/NOTICE), written by `tools/anatomy/bake_gnm_expression_mapper.py
+--reference ... --reference-track tests/data/anatomy/gnm_capture_clip01.gnmcap`: 32 random PCA
+vectors (seed 2632, 8 each at standard deviations 0.5, 1, 2 and 3), the zero vector and the 90
+tracked frames of `gnm_capture_clip01.gnmcap`. Layout: "GNMXREF1", u32 count, u32 383, u32 68,
+then count x 383 float32 inputs, then count x 68 float32 outputs in the mapper's output order.

@@ -175,6 +175,7 @@ TEST_CASE("gnm capture: solving a synthetic take recovers its expression and cal
     }
     gnm::CaptureSolveOptions o;
     o.smooth = false;
+    o.pca_to_facs = gnm::PcaToFacs::Fit; // the geometric fit inverts pca_from_facs; the mapper is checked below
     const gnm::SolvedCapture s = gnm::solve_capture(t, o);
     REQUIRE(s.frames.size() == 30);
     CHECK(s.stats.tracked == 30);
@@ -257,7 +258,9 @@ TEST_CASE("gnm capture: a real GMR take solves with bounded error and less jitte
     CHECK(t.header.source == "gmr");
     REQUIRE(t.frames.size() >= 30);
     const auto t0 = std::chrono::steady_clock::now();
-    const gnm::SolvedCapture s = gnm::solve_capture(t);
+    gnm::CaptureSolveOptions o;
+    o.pca_to_facs = gnm::PcaToFacs::Fit; // these bounds are the fit's; the mapper's are in gnm_expression_mapper_tests
+    const gnm::SolvedCapture s = gnm::solve_capture(t, o);
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     MESSAGE("GMR take: " << s.stats.frames << " frames, " << s.stats.tracked << " tracked; PCA->FACS residual mean "
                          << s.stats.mean_facs_residual_m * 1e3 << " mm max " << s.stats.max_facs_residual_m * 1e3

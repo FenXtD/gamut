@@ -142,6 +142,21 @@ struct FacsFromPca {
 [[nodiscard]] FacsFromPca facs_from_pca(std::span<const float> pca, const FacsFromPcaOptions& options = {});
 // GNM's OpenXRToPCAConverter: (P'P + 1e-4 I)^-1 P' O facs.
 [[nodiscard]] std::vector<float> pca_from_facs(std::span<const float> facs);
+// The RMS skin distance (metres) between FACS pose `facs` and PCA expression `pca` over GNM's
+// expression mask: the residual facs_from_pca reports, for any weights.
+[[nodiscard]] double facs_pca_residual(std::span<const float> facs, std::span<const float> pca);
+
+// ---- GNM's learned PCA -> OpenXR expression mapper (ADR-2633) ---------------------------------
+// Google's gnm-expression-mapper-v4 (v4_0/tflite/gnm_head_pca_to_openxr, Apache-2.0), run in C++
+// from data/gnm_expression_mapper.bin: an MLP over the landmark-region PCA coefficients for the
+// 63 face weights and a separate MLP over the tongue coefficients for the 5 tongue weights, each
+// in [0, 1]. It is what GNM Prediction uses to drive OpenXR rigs; it matches Google's LiteRT
+// output to 1e-5 (tests/data/anatomy/gnm_expression_mapper_reference.bin). Unlike facs_from_pca it
+// was trained for perceptual agreement rather than least skin distance; facs_pca_residual
+// measures how far its pose is from the PCA shape. Weights in expression_names() order.
+[[nodiscard]] std::vector<float> facs_from_pca_mapper(std::span<const float> pca);
+// The mapper's outputs in its own file order, by name (used by the reference test).
+[[nodiscard]] std::span<const std::string> expression_mapper_output_names();
 
 // ---- FACS -> ARKit (ADR-2632) ---------------------------------------------------------------
 

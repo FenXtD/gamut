@@ -223,12 +223,14 @@ A video of a face becomes MIMIC face animation through GNM Prediction (ADR-2632)
 and landmark models run outside Gamut, in `tools/anatomy/face_capture/gnm_capture.py` (it needs
 `google-gnm`, `ai-edge-litert`, `opencv-python-headless` and GNM's model files from Hugging Face,
 none of which Gamut links), and write a `gamut.gnm_capture` track. `--face take.gnmcap` and every
-other face import read it: each frame's PCA expression is fitted to the 68 FACS shapes, those to
+other face import read it: each frame's PCA expression becomes the 68 FACS weights through GNM's
+own learned expression mapper, run in C++ and matching Google's LiteRT output to 2.4e-6 (ADR-2633;
+`CaptureSolveOptions::pca_to_facs = Fit` uses the least-squares skin fit instead), those are fitted to
 the 52 ARKit channels (the eyeLook channels come from the captured eye joints and are kept out of
 the skin fit, so gaze is applied once), channels are One Euro filtered, and frames the tracker
 lost hold the last pose for 0.25 s and then ease to neutral over 0.5 s. `gnm::solve_capture` also
 returns the head and neck rotations relative to a calibrated neutral and one consensus identity
-for the take (the median over tracked frames). On GNM's sample clip the solve costs 1.2 ms per
+for the take (the median over tracked frames). On GNM's sample clip the solve costs about 1.1 ms per
 frame; GMR itself took 6.1 s per frame on 2 CPU cores, so capture is offline.
 
 ### GNM expressions

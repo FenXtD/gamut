@@ -98,7 +98,9 @@ sample clip `set_01`, all tracked):
 | Check | Result |
 |---|---|
 | GMR ViT-Large + GLR EDGE_XXS on CPU (2 vCPU, shared with a compile) | 6.1 s per frame (offline only) |
-| PCA -> FACS residual | mean 1.44 mm, max 2.28 mm RMS over GNM's expression mask |
+| PCA -> FACS residual, GNM's mapper (default, ADR-2633) | mean 1.64 mm, max 3.07 mm RMS over GNM's expression mask |
+| PCA -> FACS residual, geometric fit | mean 1.44 mm, max 2.28 mm |
+| C++ mapper vs Google's LiteRT, 123 inputs | max difference 2.35e-6 |
 | FACS -> ARKit residual | mean 0.48 mm, max 1.65 mm |
 | ARKit jitter, RMS second difference per frame | 0.101 raw, 0.046 after One Euro |
 | GMR per-frame identity | std 1.94 against mean magnitude 3.34: one consensus identity per take |
@@ -112,7 +114,7 @@ Each phase lands on `main` with its own tests before the next starts.
 - D (done): Studio GNM card: semantic sampling by sex and population with seeds, region-grouped
   components, mirror and symmetrise; GNM values range -20 .. 20 (`mimic::kGnmLimit`).
 - E (ADR-2632, offline part done): the `gamut.gnm_capture` track format, the out-of-process GNM
-  Prediction tool, PCA -> FACS -> ARKit solving with gaze from the eye joints, One Euro filtering,
+  Prediction tool, PCA -> FACS (GNM's own learned mapper in C++, ADR-2633, or the geometric fit) -> ARKit solving with gaze from the eye joints, One Euro filtering,
   tracking-loss hold and fade, consensus identity. Still open: a live provider panel in the Studio,
   MediaPipe as a lighter provider, and Live Link Face on the same provider interface.
 - F: facial animation workspace: expression timeline with per-channel curves, layers and takes,

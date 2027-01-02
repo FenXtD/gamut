@@ -1091,10 +1091,30 @@ FacsFromPca facs_from_pca(std::span<const float> pca, const FacsFromPcaOptions& 
         }
         if (change < 1e-6) break;
     }
-    // Residual |O w - P p|^2 = w'Gw - 2 w'h + p'Qp over the masked vertices (Q = P'P, baked).
+    for (std::size_t j = 0; j < ne; ++j) out.weights[j] = float(w[j]);
+    out.residual_m = facs_pca_residual(out.weights, pca);
+    return out;
+}
+
+double facs_pca_residual(std::span<const float> facs, std::span<const float> pca) {
+    const Asset& A = asset();
+    const std::size_t ne = kExpressionCount, np = A.npca;
+    if (np == 0 || A.mask_vertices == 0) return 0.0;
+    std::vector<double> p(np, 0.0), w(ne, 0.0);
+    for (std::size_t k = 0; k < np; ++k) {
+        const float v = at(pca, k);
+        p[k] = std::isfinite(v) ? double(v) : 0.0;
+    }
+    for (std::size_t j = 0; j < ne; ++j) {
+        const float v = at(facs, j);
+        w[j] = std::isfinite(v) ? double(v) : 0.0;
+    }
+    // |O w - P p|^2 = w'Gw - 2 w'(O'P p) + p'Qp over the masked vertices (G, O'P, Q = P'P baked).
     double wgw = 0, wh = 0, pqp = 0;
     for (std::size_t j = 0; j < ne; ++j) {
-        wh += w[j] * h[j];
+        double h = 0;
+        for (std::size_t k = 0; k < np; ++k) h += double(A.cross[j * np + k]) * p[k];
+        wh += w[j] * h;
         for (std::size_t k = 0; k < ne; ++k) wgw += w[j] * double(A.gram[j * ne + k]) * w[k];
     }
     for (std::size_t a = 0; a < np; ++a) {
@@ -1103,9 +1123,7 @@ FacsFromPca facs_from_pca(std::span<const float> pca, const FacsFromPcaOptions& 
         for (std::size_t b = 0; b < np; ++b) s += double(A.pgram[a * np + b]) * p[b];
         pqp += p[a] * s;
     }
-    for (std::size_t j = 0; j < ne; ++j) out.weights[j] = float(w[j]);
-    out.residual_m = A.mask_vertices ? std::sqrt(std::max(0.0, wgw - 2 * wh + pqp) / double(A.mask_vertices)) : 0.0;
-    return out;
+    return std::sqrt(std::max(0.0, wgw - 2 * wh + pqp) / double(A.mask_vertices));
 }
 
 std::vector<float> pca_from_facs(std::span<const float> facs) {

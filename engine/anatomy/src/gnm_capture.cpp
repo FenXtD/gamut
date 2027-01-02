@@ -368,7 +368,10 @@ SolvedFrame CaptureSolver::push(const CaptureFrame& frame, CaptureExpressionSpac
     const Vec3 nh = calibrated_ ? neutral_head_ : median3(calib_head_);
 
     // Expression: PCA -> FACS -> ARKit, warm-started from the previous frame.
-    if (space == CaptureExpressionSpace::Pca) {
+    if (space == CaptureExpressionSpace::Pca && o_.pca_to_facs == PcaToFacs::Mapper) {
+        s.facs = facs_from_pca_mapper(frame.expression);
+        s.facs_residual_m = facs_pca_residual(s.facs, frame.expression);
+    } else if (space == CaptureExpressionSpace::Pca) {
         FacsFromPcaOptions fo;
         fo.iterations = o_.facs_iterations;
         fo.warm_start = warm_facs_;

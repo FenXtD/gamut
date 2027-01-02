@@ -104,7 +104,13 @@ enum class CaptureState : std::uint8_t {
     Neutral, // nothing tracked yet, or lost for longer than hold + fade
 };
 
+// How a PCA expression becomes FACS weights (ADR-2633). Mapper: GNM's learned expression mapper
+// (facs_from_pca_mapper), Google's own conversion. Fit: the bounded least-squares fit on skin
+// distance (facs_from_pca), warm-started per frame.
+enum class PcaToFacs : std::uint8_t { Mapper, Fit };
+
 struct CaptureSolveOptions {
+    PcaToFacs pca_to_facs{PcaToFacs::Mapper};
     bool smooth{true};
     capture::OneEuroOptions smoothing{1.2f, 0.6f, 1.0f}; // on FACS, ARKit and rotation channels
     float hold_seconds{0.25f};
