@@ -427,16 +427,46 @@ navigation::NavigationSystem* nav_of(lua_State* L) {
     return n;
 }
 
+// The navmesh of the agent type named by the optional string at `idx` (ADR-2699): the default one
+// for nil or a type no NavMeshSurface names.
+const navigation::NavigationSystem* nav_for(lua_State* L, int idx) {
+    navigation::NavigationSystem* n = nav_of(L);
+    if (lua_isnoneornil(L, idx)) return n;
+    const std::string_view type = luaL_checkstring(L, idx);
+    if (!n) return nullptr;
+    navigation::NavigationSystem* t = &n->for_agent_type(type);
+    if (!type.empty() && (t == n || !t->valid() || t->building())) {
+        // a surface added since the last build, or that type's navmesh is not ready yet
+        auto& s = scene_of(L);
+        const AssetLoadPause pause{L, "nav"};
+        (void)n->ensure_built_async(s);
+        t = &n->for_agent_type(type);
+    }
+    return t;
+}
+
+// nav.agent_types() -> {string}: agent types with their own navmesh (sorted; the default not included)
+int nav_agent_types(lua_State* L) {
+    const auto* n = nav_of(L);
+    const std::vector<std::string> types = n ? n->agent_types() : std::vector<std::string>{};
+    lua_createtable(L, static_cast<int>(types.size()), 0);
+    for (std::size_t i = 0; i < types.size(); ++i) {
+        lua_pushlstring(L, types[i].data(), types[i].size());
+        lua_rawseti(L, -2, static_cast<int>(i + 1));
+    }
+    return 1;
+}
+
 int nav_available(lua_State* L) {
     const auto* n = nav_of(L);
     lua_pushboolean(L, n && n->valid());
     return 1;
 }
 
-// nav.find_path(from, to) -> {vector...}, partial  (nil when either end is off the navmesh)
+// nav.find_path(from, to, agent_type?) -> {vector...}, partial  (nil when either end is off the navmesh)
 int nav_find_path(lua_State* L) {
     const math::Vec3 from = check_vec3(L, 1), to = check_vec3(L, 2);
-    const auto* n = nav_of(L);
+    const auto* n = nav_for(L, 3);
     std::vector<math::Vec3> path;
     bool partial = false;
     if (!n || !n->find_path(from, to, path, &partial)) {
@@ -474,21 +504,21 @@ int nav_find_path_2d(lua_State* L) {
     return 2;
 }
 
-// nav.nearest(point, extent?) -> vector or nil
+// nav.nearest(point, extent?, agent_type?) -> vector or nil
 int nav_nearest(lua_State* L) {
     const math::Vec3 p = check_vec3(L, 1);
     const math::Vec3 extent = lua_isnoneornil(L, 2) ? math::Vec3{2, 4, 2} : check_vec3(L, 2);
-    const auto* n = nav_of(L);
+    const auto* n = nav_for(L, 3);
     const auto r = n ? n->nearest(p, extent) : std::nullopt;
     if (r) push_vec3(L, *r);
     else lua_pushnil(L);
     return 1;
 }
 
-// nav.raycast(from, to) -> hit, point, normal (straight walk along the surface)
+// nav.raycast(from, to, agent_type?) -> hit, point, normal (straight walk along the surface)
 int nav_raycast(lua_State* L) {
     const math::Vec3 from = check_vec3(L, 1), to = check_vec3(L, 2);
-    const auto* n = nav_of(L);
+    const auto* n = nav_for(L, 3);
     if (!n) {
         lua_pushboolean(L, true);
         push_vec3(L, from);
@@ -502,9 +532,9 @@ int nav_raycast(lua_State* L) {
     return 3;
 }
 
-// nav.random_point(seed?) -> vector or nil
+// nav.random_point(seed?, agent_type?) -> vector or nil
 int nav_random_point(lua_State* L) {
-    const auto* n = nav_of(L);
+    const auto* n = nav_for(L, 2);
     static std::uint32_t counter = 0x9e3779b9u; // successive calls without a seed give different points
     counter = counter * 1664525u + 1013904223u;
     // Seeds past 2^31 were an undefined cast and all gave one point on x86 (ADR-1432).

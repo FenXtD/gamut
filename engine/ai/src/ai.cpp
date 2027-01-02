@@ -125,6 +125,7 @@ static QueryWorld query_world(Scene& s, Entity e, const Blackboard* bb, std::fun
                               bool ensure_nav = true) {
     auto* nav = navigation::navigation_of(s);
     if (nav && ensure_nav) (void)nav->ensure_built_async(s);
+    if (nav) nav = &nav->for_agent(s, e); // the navmesh of the agent's type (ADR-2699)
     const bool use_nav = nav && nav->valid();
     const physics::PhysicsWorld* phys = physics::world_of(s);
     QueryWorld w;
@@ -730,6 +731,7 @@ struct AiSystem::Impl {
         const math::Vec3 origin = world_position(*s, e);
         auto* nav = navigation::navigation_of(*s);
         ensure_nav();
+        if (nav) nav = &nav->for_agent(*s, e); // the navmesh of the agent's type (ADR-2699)
         for (int attempt = 0; attempt < 8; ++attempt) {
             const float a = in->rng.range_float(0.0f, 2.0f * std::numbers::pi_v<float>);
             const float r = n.radius * std::sqrt(in->rng.next_float());

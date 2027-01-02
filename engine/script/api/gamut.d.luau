@@ -386,12 +386,13 @@ declare log: {
 }
 
 declare nav: {
+    agent_types: () -> {string},
     available: () -> boolean,
-    find_path: (from: vector, to: vector) -> ({vector}?, boolean?),
+    find_path: (from: vector, to: vector, agent_type: string?) -> ({vector}?, boolean?),
     find_path_2d: (from: vector, to: vector) -> ({vector}?, boolean?),
-    nearest: (point: vector, extent: vector?) -> vector?,
-    random_point: (seed: number?) -> vector?,
-    raycast: (from: vector, to: vector) -> (boolean, vector, vector),
+    nearest: (point: vector, extent: vector?, agent_type: string?) -> vector?,
+    random_point: (seed: number?, agent_type: string?) -> vector?,
+    raycast: (from: vector, to: vector, agent_type: string?) -> (boolean, vector, vector),
     rebuild: () -> boolean,
 }
 

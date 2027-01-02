@@ -1363,3 +1363,155 @@ TEST_CASE("navigation: NavObstacle is reflected and serializes (ADR-2604)") {
     REQUIRE(back);
     CHECK(*back == o);
 }
+
+namespace {
+
+// Floor 20 x 20 with a wall across x = 0 that has a 1.4 m doorway at z in [-0.7, 0.7] and a 3 m
+// opening at z < -7. A second NavMeshSurface for agent type "Large" keeps 0.8 m clearance, so its
+// agents cannot fit through the doorway and walk round by the opening.
+void doorway_level(Scene& s) {
+    box(s, {0, -0.5f, 0}, {20, 1, 20}, "Floor");
+    box(s, {0, 1, -3.85f}, {1, 2, 6.3f}, "WallLow");   // z in [-7, -0.7]
+    box(s, {0, 1, 5.35f}, {1, 2, 9.3f}, "WallHigh");   // z in [0.7, 10]
+    const Entity small = s.create("SmallSurface");
+    NavMeshSurfaceComponent thin;
+    thin.agent_radius = 0.3f;
+    s.world().add<NavMeshSurfaceComponent>(small, thin);
+    const Entity large = s.create("LargeSurface");
+    NavMeshSurfaceComponent wide;
+    wide.agent_radius = 0.8f;
+    wide.agent_type = "Large";
+    s.world().add<NavMeshSurfaceComponent>(large, wide);
+}
+
+} // namespace
+
+TEST_CASE("navigation: each agent type gets its own navmesh from its NavMeshSurface (ADR-2699)") {
+    Scene s;
+    doorway_level(s);
+    NavigationSystem nav;
+    REQUIRE(nav.build(s).ok());
+    CHECK(nav.agent_type().empty());
+    REQUIRE(nav.agent_types() == std::vector<std::string>{"Large"});
+    NavigationSystem& large = nav.for_agent_type("Large");
+    REQUIRE(&large != &nav);
+    CHECK(large.agent_type() == "Large");
+    CHECK(large.valid());
+    CHECK(&nav.for_agent_type("") == &nav);
+    CHECK(&nav.for_agent_type("Giant") == &nav); // no surface names it: the default navmesh
+    CHECK(&large.for_agent_type("") == &large);  // child systems have no children
+
+    std::vector<math::Vec3> path;
+    bool partial = true;
+    REQUIRE(nav.find_path({-5, 0, 0}, {5, 0, 0}, path, &partial));
+    CHECK_FALSE(partial);
+    CHECK(path_length(path) < 10.5f); // straight through the doorway
+    REQUIRE(large.find_path({-5, 0, 0}, {5, 0, 0}, path, &partial));
+    CHECK_FALSE(partial);
+    bool round = false;
+    for (const auto& p : path) round |= p.z < -7.0f;
+    CHECK(round); // the doorway is too narrow for 0.8 m clearance
+    // Clearance shows on queries: right by the doorway post only the thin mesh reaches.
+    const auto thin_near = nav.nearest({-0.55f, 0, 0}, {1, 2, 1});
+    const auto wide_near = large.nearest({-0.55f, 0, 0}, {1, 2, 1});
+    REQUIRE(thin_near.has_value());
+    REQUIRE(wide_near.has_value());
+    CHECK(thin_near->x > wide_near->x + 0.3f);
+
+    // Both meshes are drawn.
+    std::vector<DebugLine> all, own;
+    nav.debug_lines(all, false);
+    large.debug_lines(own, false);
+    CHECK(all.size() > own.size());
+    CHECK(own.size() > 8);
+
+    // No typed surface, no child systems; a type no surface names walks the default mesh.
+    s.world().remove<NavMeshSurfaceComponent>(s.find_by_name("LargeSurface"));
+    REQUIRE(nav.ensure_built(s).ok());
+    CHECK(nav.agent_types().empty());
+}
+
+TEST_CASE("navigation: agents walk the navmesh of their agent type and only avoid their own type (ADR-2699)") {
+    Scene s;
+    doorway_level(s);
+    const auto agent = [&](const char* name, float radius, const char* type) {
+        const Entity e = s.create(name);
+        s.world().get<Transform>(e)->position = {-5, 0, 0};
+        NavAgentComponent a;
+        a.speed = 5;
+        a.radius = radius;
+        a.agent_type = type;
+        s.world().add<NavAgentComponent>(e, a);
+        return e;
+    };
+    const Entity small = agent("Small", 0.3f, "");
+    const Entity big = agent("Big", 0.8f, "Large");
+    s.world().get<Transform>(big)->position = {-5, 0, -1.5f};
+
+    NavigationSystem nav;
+    gameplay::Simulation sim;
+    add_navigation_systems(sim, nav);
+    // Agent calls work before the first update: the type's system is created on demand.
+    REQUIRE(nav.set_destination(s, big, {5, 0, -1.5f}));
+    REQUIRE(nav.set_destination(s, small, {5, 0, 0}));
+    NavigationSystem& large = nav.for_agent_type("Large");
+    REQUIRE(&large != &nav);
+    CHECK(&nav.for_agent(s, big) == &large);
+    CHECK(&nav.for_agent(s, small) == &nav);
+    CHECK(nav.agent_state(big).has_destination); // routed to the child system
+    CHECK(large.agent_state(big).has_destination);
+
+    float small_min_z = 100, big_min_z = 100;
+    for (int i = 0; i < 60 * 20 && !(nav.agent_state(big).reached && nav.agent_state(small).reached); ++i) {
+        sim.tick(s, 1.0f / 60.0f);
+        small_min_z = std::min(small_min_z, s.world().get<Transform>(small)->position.z);
+        big_min_z = std::min(big_min_z, s.world().get<Transform>(big)->position.z);
+    }
+    CHECK(nav.agent_state(small).reached);
+    CHECK(nav.agent_state(big).reached);
+    CHECK(horizontal(s.world().get<Transform>(small)->position, {5, 0, 0}) <= 0.3f);
+    CHECK(horizontal(s.world().get<Transform>(big)->position, {5, 0, -1.5f}) <= 0.3f);
+    CHECK(small_min_z > -2.0f); // through the doorway
+    CHECK(big_min_z < -7.0f);   // round by the wide opening
+    CHECK(nav.stats().agents == 1);
+    CHECK(large.stats().agents == 1);
+
+    // Changing the type moves the agent to the other system.
+    s.world().get<NavAgentComponent>(big)->agent_type.clear();
+    sim.tick(s, 1.0f / 60.0f);
+    CHECK(nav.stats().agents == 2);
+    CHECK(large.stats().agents == 0);
+    CHECK(nav.agent_state(big).active);
+    nav.stop(s, big);
+    CHECK_FALSE(nav.agent_state(big).has_destination);
+
+    // Removing the typed surface drops its system; its agents fall back to the default mesh.
+    s.world().get<NavAgentComponent>(small)->agent_type = "Large";
+    sim.tick(s, 1.0f / 60.0f);
+    CHECK(nav.stats().agents == 1);
+    s.world().remove<NavMeshSurfaceComponent>(s.find_by_name("LargeSurface"));
+    sim.tick(s, 1.0f / 60.0f);
+    CHECK(nav.agent_types().empty());
+    CHECK(nav.stats().agents == 2);
+    CHECK(nav.agent_state(small).active);
+}
+
+TEST_CASE("navigation: agent types are reflected and serialize (ADR-2699)") {
+    register_components();
+    Scene s;
+    doorway_level(s);
+    const Entity e = s.create("Agent");
+    NavAgentComponent a;
+    a.agent_type = "Large";
+    s.world().add<NavAgentComponent>(e, a);
+    const json::Value doc = s.save();
+    Scene t;
+    REQUIRE(t.load(doc).ok());
+    const auto* back = t.world().get<NavAgentComponent>(t.find_by_name("Agent"));
+    REQUIRE(back);
+    CHECK(back->agent_type == "Large");
+    const auto* surf = t.world().get<NavMeshSurfaceComponent>(t.find_by_name("LargeSurface"));
+    REQUIRE(surf);
+    CHECK(surf->agent_type == "Large");
+    CHECK(surf->agent_radius == doctest::Approx(0.8f));
+}

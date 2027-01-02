@@ -12,6 +12,7 @@
 #pragma once
 
 #include <string>
+#include <string_view>
 #include "gamut/core/result.hpp"
 #include "gamut/navigation/grid2d.hpp"
 #include "gamut/gameplay/gameplay.hpp"
@@ -40,6 +41,10 @@ struct NavMeshSurfaceComponent {
     // exceeds a million voxel columns. Tiled meshes keep full voxel detail at any size, cook
     // tiles on several threads and, after a change, rebuild only the tiles it touches.
     float tile_size{0.0f};
+    // Agent type this navmesh is built for (ADR-2699). Empty = the default navmesh. A scene may
+    // have one surface per type (the first one of each type counts); agents whose
+    // NavAgentComponent::agent_type names it walk that navmesh, with its own clearance and crowd.
+    std::string agent_type;
     friend bool operator==(const NavMeshSurfaceComponent&, const NavMeshSurfaceComponent&) = default;
 };
 
@@ -59,6 +64,9 @@ struct NavAgentComponent {
     // 1 + (c - 1) * scale for it. 0 = walks straight through mud, 1 = as authored, 2 = twice as
     // picky. Unwalkable areas stay closed for every agent. Up to 16 distinct scales per scene.
     float area_cost_scale{1.0f};
+    // Navmesh to walk (ADR-2699): the NavMeshSurface with this agent_type. Empty, or a type no
+    // surface names, = the default navmesh. Agents only avoid agents of their own type.
+    std::string agent_type;
     friend bool operator==(const NavAgentComponent&, const NavAgentComponent&) = default;
 };
 
@@ -218,6 +226,20 @@ public:
     void stop(scene::Scene& scene, Entity agent);
     [[nodiscard]] AgentState agent_state(Entity agent) const;
 
+    // Agent types (ADR-2699). This system owns the default navmesh (surface with an empty
+    // agent_type) and one child system per other agent type named by a NavMeshSurface in the
+    // scene, created, built and updated along with it (build, ensure_built, ensure_built_async,
+    // update). Agent calls above are routed to the agent's system; queries on this object answer
+    // for the default navmesh: use for_agent_type / for_agent to ask another type's navmesh.
+    [[nodiscard]] std::string_view agent_type() const noexcept;
+    // Types with their own navmesh, sorted (the default one not included).
+    [[nodiscard]] std::vector<std::string> agent_types() const;
+    // The system for `type`; this one for "" or a type no surface names.
+    [[nodiscard]] NavigationSystem& for_agent_type(std::string_view type) noexcept;
+    [[nodiscard]] const NavigationSystem& for_agent_type(std::string_view type) const noexcept;
+    // The system an agent walks with (this one for non-agents).
+    [[nodiscard]] NavigationSystem& for_agent(scene::Scene& scene, Entity agent) noexcept;
+
     // Syncs agents with the scene, steers them and moves their entities.
     void update(scene::Scene& scene, float dt);
 
@@ -241,6 +263,11 @@ private:
     Status install_tiles(scene::Scene& scene, std::shared_ptr<Cooked> cooked);
     Status finish_install(scene::Scene& scene, const Cooked& cooked);
     void cross_links(scene::Scene& scene, float dt); // ADR-1240
+    void sync_agent_types(scene::Scene& scene);       // ADR-2699
+    Status build_self(scene::Scene& scene);           // this agent type only
+    Status ensure_built_self(scene::Scene& scene);
+    Status ensure_built_async_self(scene::Scene& scene);
+    [[nodiscard]] bool owns(const NavAgentComponent& agent) const noexcept;
     std::unique_ptr<Impl> impl_;
     NavStats stats_;
 };

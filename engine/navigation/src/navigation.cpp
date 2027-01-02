@@ -229,10 +229,11 @@ void add_collider(Geometry& g, const math::Mat4& m, const physics::ColliderCompo
     return c.shape == physics::ColliderComponent::Shape::Convex || c.shape == physics::ColliderComponent::Shape::Mesh;
 }
 
-const NavMeshSurfaceComponent* surface_of(Scene& scene) {
+// The first surface built for agent type `type` ("" = the default navmesh, ADR-2699).
+const NavMeshSurfaceComponent* surface_of(Scene& scene, std::string_view type) {
     const NavMeshSurfaceComponent* found = nullptr;
     scene.world().each<NavMeshSurfaceComponent>([&](Entity, NavMeshSurfaceComponent& s) {
-        if (!found) found = &s;
+        if (!found && s.agent_type == type) found = &s;
     });
     return found;
 }
@@ -930,6 +931,16 @@ struct NavigationSystem::Impl {
     std::uint64_t next_wait_seq{1};
 
     NavigationSettings settings;
+    // Agent type (ADR-2699): "" for the default system, which owns one child system per other
+    // type a NavMeshSurface names (sorted by type).
+    std::string type;
+    std::vector<std::unique_ptr<NavigationSystem>> subs;
+    [[nodiscard]] NavigationSystem* sub(std::string_view t) const noexcept {
+        for (const auto& n : subs) {
+            if (n->impl_->type == t) return n.get();
+        }
+        return nullptr;
+    }
     dtNavMesh* mesh{nullptr};
     dtNavMeshQuery* query{nullptr};
     dtCrowd* crowd{nullptr};
@@ -1116,7 +1127,7 @@ NavigationSystem::~NavigationSystem() = default;
 
 bool NavigationSystem::valid() const noexcept { return impl_->mesh != nullptr; }
 
-Status NavigationSystem::build(Scene& scene) {
+Status NavigationSystem::build_self(Scene& scene) {
     GAMUT_PROFILE_SCOPE("navigation.build");
     Impl& im = *impl_;
     im.discard_pending(); // a synchronous build supersedes a background one
@@ -1129,7 +1140,7 @@ NavigationSystem::BuildJob NavigationSystem::gather(Scene& scene) {
     Impl& im = *impl_;
     BuildJob job;
     job.t0 = std::chrono::steady_clock::now();
-    const NavMeshSurfaceComponent* found = surface_of(scene);
+    const NavMeshSurfaceComponent* found = surface_of(scene, im.type);
     job.surface = found ? *found : NavMeshSurfaceComponent{};
     const NavMeshSurfaceComponent& s = job.surface;
     im.signature = geometry_signature(scene, s);
@@ -1519,7 +1530,9 @@ Status NavigationSystem::finish_install(Scene& scene, const Cooked& c) {
     }
     im.crowd = dtAllocCrowd();
     float max_radius = s.agent_radius;
-    scene.world().each<NavAgentComponent>([&](Entity, NavAgentComponent& a) { max_radius = std::max(max_radius, a.radius); });
+    scene.world().each<NavAgentComponent>([&](Entity, NavAgentComponent& a) {
+        if (owns(a)) max_radius = std::max(max_radius, a.radius);
+    });
     if (!im.crowd || !im.crowd->init(static_cast<int>(im.settings.max_agents), std::max(max_radius, 0.05f), im.mesh)) {
         im.release();
         return fail("navmesh build failed: crowd init");
@@ -1651,20 +1664,20 @@ Status NavigationSystem::install_tiles(Scene& scene, std::shared_ptr<Cooked> c) 
     return finish_install(scene, *c);
 }
 
-Status NavigationSystem::ensure_built(Scene& scene) {
+Status NavigationSystem::ensure_built_self(Scene& scene) {
     Impl& im = *impl_;
     if (im.pending.valid()) { // a background build is in flight: finish it now
         auto c = im.pending.get();
         stats_.building = false;
         if (auto st = install(scene, std::move(c)); !st) return st;
     }
-    const NavMeshSurfaceComponent* found = surface_of(scene);
+    const NavMeshSurfaceComponent* found = surface_of(scene, im.type);
     const NavMeshSurfaceComponent s = found ? *found : NavMeshSurfaceComponent{};
     if (stats_.builds > 0 && geometry_signature(scene, s) == im.signature) return {};
-    return build(scene);
+    return build_self(scene);
 }
 
-Status NavigationSystem::ensure_built_async(Scene& scene) {
+Status NavigationSystem::ensure_built_async_self(Scene& scene) {
     Impl& im = *impl_;
     if (im.pending.valid()) {
         if (im.pending.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return {};
@@ -1674,7 +1687,7 @@ Status NavigationSystem::ensure_built_async(Scene& scene) {
         if (st) GAMUT_LOG_INFO("navigation", "navmesh built in the background: {} polygons in {:.0f} ms", stats_.polygons, stats_.build_ms);
         return st;
     }
-    const NavMeshSurfaceComponent* found = surface_of(scene);
+    const NavMeshSurfaceComponent* found = surface_of(scene, im.type);
     const NavMeshSurfaceComponent s = found ? *found : NavMeshSurfaceComponent{};
     if (stats_.builds > 0 && geometry_signature(scene, s) == im.signature) return {};
     GAMUT_PROFILE_SCOPE("navigation.build");
@@ -1690,6 +1703,105 @@ Status NavigationSystem::ensure_built_async(Scene& scene) {
 }
 
 bool NavigationSystem::building() const noexcept { return impl_->pending.valid(); }
+
+// Builds of the default system also create and build the other agent types' systems (ADR-2699).
+Status NavigationSystem::build(Scene& scene) {
+    Status st = build_self(scene);
+    if (!impl_->type.empty()) return st;
+    sync_agent_types(scene);
+    for (auto& n : impl_->subs) {
+        if (auto r = n->build(scene); !r && st) st = r;
+    }
+    return st;
+}
+
+Status NavigationSystem::ensure_built(Scene& scene) {
+    Status st = ensure_built_self(scene);
+    if (!impl_->type.empty()) return st;
+    sync_agent_types(scene);
+    for (auto& n : impl_->subs) {
+        if (auto r = n->ensure_built(scene); !r && st) st = r;
+    }
+    return st;
+}
+
+Status NavigationSystem::ensure_built_async(Scene& scene) {
+    Status st = ensure_built_async_self(scene);
+    if (!impl_->type.empty()) return st;
+    sync_agent_types(scene);
+    for (auto& n : impl_->subs) {
+        if (auto r = n->ensure_built_async(scene); !r && st) st = r;
+    }
+    return st;
+}
+
+void NavigationSystem::sync_agent_types(Scene& scene) {
+    Impl& im = *impl_;
+    if (!im.type.empty()) return;
+    // Cheap check first: this runs every update and on agent calls.
+    bool stale = false;
+    std::size_t named = 0;
+    scene.world().each<NavMeshSurfaceComponent>([&](Entity, NavMeshSurfaceComponent& s) {
+        if (s.agent_type.empty()) return;
+        ++named;
+        if (!im.sub(s.agent_type)) stale = true;
+    });
+    if (!stale && named == im.subs.size()) return;
+    std::vector<std::string> types;
+    scene.world().each<NavMeshSurfaceComponent>([&](Entity, NavMeshSurfaceComponent& s) {
+        if (!s.agent_type.empty()) types.push_back(s.agent_type);
+    });
+    std::sort(types.begin(), types.end());
+    types.erase(std::unique(types.begin(), types.end()), types.end());
+    std::vector<std::unique_ptr<NavigationSystem>> next;
+    next.reserve(types.size());
+    for (const std::string& t : types) {
+        auto it = std::find_if(im.subs.begin(), im.subs.end(), [&](const auto& n) { return n->impl_->type == t; });
+        if (it != im.subs.end()) {
+            next.push_back(std::move(*it));
+            continue;
+        }
+        auto n = std::make_unique<NavigationSystem>(im.settings);
+        n->impl_->type = t;
+        next.push_back(std::move(n));
+    }
+    // Systems of types no surface names any more go away; their agents fall back to this one.
+    im.subs = std::move(next);
+}
+
+bool NavigationSystem::owns(const NavAgentComponent& agent) const noexcept {
+    const Impl& im = *impl_;
+    if (!im.type.empty()) return agent.agent_type == im.type;
+    return agent.agent_type.empty() || !im.sub(agent.agent_type);
+}
+
+std::string_view NavigationSystem::agent_type() const noexcept { return impl_->type; }
+
+std::vector<std::string> NavigationSystem::agent_types() const {
+    std::vector<std::string> out;
+    for (const auto& n : impl_->subs) out.push_back(n->impl_->type);
+    return out;
+}
+
+NavigationSystem& NavigationSystem::for_agent_type(std::string_view type) noexcept {
+    if (type.empty() || !impl_->type.empty()) return *this;
+    NavigationSystem* n = impl_->sub(type);
+    return n ? *n : *this;
+}
+
+const NavigationSystem& NavigationSystem::for_agent_type(std::string_view type) const noexcept {
+    if (type.empty() || !impl_->type.empty()) return *this;
+    const NavigationSystem* n = impl_->sub(type);
+    return n ? *n : *this;
+}
+
+NavigationSystem& NavigationSystem::for_agent(Scene& scene, Entity agent) noexcept {
+    if (!impl_->type.empty() || !scene.world().alive(agent)) return *this;
+    const auto* c = scene.world().get<NavAgentComponent>(agent);
+    if (!c || c->agent_type.empty()) return *this;
+    sync_agent_types(scene);
+    return for_agent_type(c->agent_type);
+}
 
 std::optional<float> NavigationSystem::area_cost_at(math::Vec3 point, math::Vec3 extent) const {
     const Impl& im = *impl_;
@@ -1785,8 +1897,10 @@ std::optional<math::Vec3> NavigationSystem::random_point(std::uint32_t seed) con
 
 bool NavigationSystem::set_destination(Scene& scene, Entity agent, math::Vec3 destination) {
     if (!scene.world().alive(agent) || !scene.world().has<NavAgentComponent>(agent)) return false;
+    if (NavigationSystem& n = for_agent(scene, agent); &n != this) return n.set_destination(scene, agent, destination);
+    if (!owns(*scene.world().get<NavAgentComponent>(agent))) return false;
     Impl& im = *impl_;
-    if (!im.mesh) (void)ensure_built(scene);
+    if (!im.mesh) (void)ensure_built_self(scene);
     auto& a = im.agents[agent];
     a.params = *scene.world().get<NavAgentComponent>(agent);
     a.character = scene.world().has<physics::CharacterControllerComponent>(agent);
@@ -1800,6 +1914,7 @@ bool NavigationSystem::set_destination(Scene& scene, Entity agent, math::Vec3 de
 }
 
 void NavigationSystem::stop(Scene& scene, Entity agent) {
+    if (NavigationSystem& n = for_agent(scene, agent); &n != this) n.stop(scene, agent);
     Impl& im = *impl_;
     const auto it = im.agents.find(agent);
     if (it == im.agents.end()) return;
@@ -1815,6 +1930,9 @@ void NavigationSystem::stop(Scene& scene, Entity agent) {
 AgentState NavigationSystem::agent_state(Entity agent) const {
     AgentState s;
     const Impl& im = *impl_;
+    for (const auto& n : im.subs) {
+        if (n->impl_->agents.contains(agent)) return n->agent_state(agent);
+    }
     const auto it = im.agents.find(agent);
     if (it == im.agents.end()) return s;
     const auto& a = it->second;
@@ -1845,28 +1963,33 @@ AgentState NavigationSystem::agent_state(Entity agent) const {
 
 void NavigationSystem::update(Scene& scene, float dt) {
     GAMUT_PROFILE_SCOPE("navigation.update");
-    nav2d_.update(scene, dt);
     Impl& im = *impl_;
+    if (im.type.empty()) {
+        nav2d_.update(scene, dt);
+        sync_agent_types(scene); // other agent types walk their own navmeshes (ADR-2699)
+        for (auto& n : im.subs) n->update(scene, dt);
+    }
     ecs::World& w = scene.world();
     stats_.agents = stats_.moving = 0;
 
     // Agents present in the scene.
     bool any_agents = false;
-    w.each<NavAgentComponent>([&](Entity, NavAgentComponent&) { any_agents = true; });
+    w.each<NavAgentComponent>([&](Entity, NavAgentComponent& c) { any_agents = any_agents || owns(c); });
     if (!any_agents && im.agents.empty()) return;
 
     // Build on first use, then rebuild periodically when static geometry changes.
     im.check_timer -= dt;
     if (stats_.builds == 0 || im.pending.valid() || (im.surface.auto_rebuild && im.check_timer <= 0)) {
         im.check_timer = im.settings.rebuild_check_interval;
-        if (auto st = ensure_built_async(scene); !st) GAMUT_LOG_WARN("navigation", "{}", st.error().message);
+        if (auto st = ensure_built_async_self(scene); !st) GAMUT_LOG_WARN("navigation", "{}", st.error().message);
     }
     if (!im.crowd) return;
 
     // Drop agents whose entity or component disappeared.
     im.scratch.clear();
     for (auto& [e, a] : im.agents) {
-        if (!w.alive(e) || !w.has<NavAgentComponent>(e)) im.scratch.push_back(e);
+        // ...or that now walk another agent type's navmesh.
+        if (!w.alive(e) || !w.has<NavAgentComponent>(e) || !owns(*w.get<NavAgentComponent>(e))) im.scratch.push_back(e);
     }
     for (Entity e : im.scratch) {
         im.remove_from_crowd(im.agents[e]);
@@ -1876,6 +1999,7 @@ void NavigationSystem::update(Scene& scene, float dt) {
     physics::PhysicsWorld* physics_world = physics::world_of(scene);
     // Register new agents, apply parameter edits and follow external moves (teleports, characters).
     w.each<NavAgentComponent>([&](Entity e, NavAgentComponent& c) {
+        if (!owns(c)) return;
         auto& a = im.agents[e];
         const bool character = w.has<physics::CharacterControllerComponent>(e);
         if (a.crossing) {
@@ -2120,6 +2244,7 @@ void NavigationSystem::cross_links(Scene& scene, float dt) {
 
 void NavigationSystem::debug_lines(std::vector<DebugLine>& out, bool include_paths) const {
     const Impl& im = *impl_;
+    for (const auto& n : im.subs) n->debug_lines(out, include_paths); // other agent types (ADR-2699)
     if (!im.mesh) return;
     constexpr math::Color kEdge{0.2f, 0.75f, 1.0f, 1.0f};
     constexpr math::Color kInner{0.2f, 0.75f, 1.0f, 0.35f};
@@ -2195,6 +2320,7 @@ void register_components() {
             .field(&NavMeshSurfaceComponent::auto_rebuild, "auto_rebuild", {.tooltip = "Rebuild when static colliders move or change"})
             .field(&NavMeshSurfaceComponent::tile_size, "tile_size", {.min = 0, .max = 1000, .speed = 0.5f, .label = "Tile Size",
                    .tooltip = "Metres per navmesh tile; 0 = automatic (one tile for small levels, tiles of 256 voxels above a million voxel columns). Tiled meshes rebuild only the tiles a change touches"})
+            .field(&NavMeshSurfaceComponent::agent_type, "agent_type", {.tooltip = "Agent type this navmesh is for; empty = the default navmesh. NavAgents with this agent_type walk it"})
             .commit();
         scene::Schema<NavAgentComponent>("NavAgent", "Navigation")
             .field(&NavAgentComponent::speed, "speed", {.min = 0, .max = 100, .speed = 0.05f, .tooltip = "m/s"})
@@ -2208,6 +2334,7 @@ void register_components() {
             .field(&NavAgentComponent::turn_speed, "turn_speed", {.min = 0, .max = 5000, .speed = 1, .tooltip = "degrees per second"})
             .field(&NavAgentComponent::area_cost_scale, "area_cost_scale", {.min = 0, .max = 100, .speed = 0.01f,
                    .tooltip = "How much NavArea costs matter: 0 walks straight through, 1 as authored, 2 twice as picky"})
+            .field(&NavAgentComponent::agent_type, "agent_type", {.tooltip = "Walk the NavMeshSurface with this agent_type; empty (or unknown) = the default navmesh"})
             .commit();
         scene::Schema<NavLinkComponent>("NavLink", "Navigation")
             .field(&NavLinkComponent::start, "start", {.speed = 0.01f, .tooltip = "Where agents step onto the link (local to the entity)"})

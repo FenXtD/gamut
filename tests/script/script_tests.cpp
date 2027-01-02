@@ -2270,6 +2270,58 @@ return { active = a.active, moving = a.has_destination, stopped = not b.has_dest
     CHECK(host->stats().errors == 0);
 }
 
+TEST_CASE("script: nav queries take an agent type (ADR-2699)") {
+    TempDir d("gamut_script_nav_types");
+    auto host = make_host(d);
+    navigation::register_components();
+    navigation::NavigationSystem nav;
+    Scene s;
+    const auto solid = [&](math::Vec3 at, math::Vec3 size) {
+        const Entity e = s.create("Solid");
+        s.world().get<scene::Transform>(e)->position = at;
+        s.world().add<physics::ColliderComponent>(e).size = size;
+    };
+    solid({0, -0.5f, 0}, {20, 1, 20});
+    solid({0, 1, -3.85f}, {1, 2, 6.3f}); // wall z in [-7, -0.7]
+    solid({0, 1, 5.35f}, {1, 2, 9.3f});  // wall z in [0.7, 10]: a 1.4 m doorway at z = 0
+    s.world().add<navigation::NavMeshSurfaceComponent>(s.create("Default")).agent_radius = 0.3f;
+    auto& large = s.world().add<navigation::NavMeshSurfaceComponent>(s.create("Large"));
+    large.agent_radius = 0.8f;
+    large.agent_type = "Large";
+    navigation::bind(s, &nav);
+    auto q = host->eval(R"lua(
+local function longest_z(path)
+    local z = 0
+    for _, p in path do z = math.min(z, p.z) end
+    return z
+end
+local a, b = vector.create(-5, 0, 0), vector.create(5, 0, 0)
+local thin = nav.find_path(a, b)
+local wide = nav.find_path(a, b, "Large")
+local unknown = nav.find_path(a, b, "Giant")
+local post = vector.create(-0.55, 0, 0)
+local hit = nav.raycast(a, b, "Large")
+local types = nav.agent_types()
+return { types = #types, first = types[1], thin_z = longest_z(thin), wide_z = longest_z(wide),
+         unknown_z = longest_z(unknown), thin_x = nav.nearest(post, vector.create(1, 2, 1)).x,
+         wide_x = nav.nearest(post, vector.create(1, 2, 1), "Large").x, wide_hit = hit,
+         thin_hit = nav.raycast(a, b), random = nav.random_point(4, "Large") ~= nil,
+         bad = not pcall(nav.find_path, a, b, {} :: any) }
+)lua", &s);
+    if (!q.ok()) MESSAGE(q.error().message);
+    REQUIRE(q.ok());
+    CHECK(q.value()["types"].as_number() == 1);
+    CHECK(q.value()["first"].as_string() == "Large");
+    CHECK(q.value()["thin_z"].as_number() > -1.0);   // through the doorway
+    CHECK(q.value()["wide_z"].as_number() < -7.0);   // round by the opening
+    CHECK(q.value()["unknown_z"].as_number() > -1.0); // unknown types use the default navmesh
+    CHECK(q.value()["thin_x"].as_number() > q.value()["wide_x"].as_number() + 0.3);
+    CHECK(q.value()["wide_hit"].as_bool());
+    CHECK_FALSE(q.value()["thin_hit"].as_bool());
+    CHECK(q.value()["random"].as_bool());
+    CHECK(q.value()["bad"].as_bool());
+}
+
 TEST_CASE("script: 2D grid navigation (nav.find_path_2d, NavAgent2D via set_destination)") {
     TempDir d("gamut_script_nav2d");
     d.write("scripts/chaser.luau", R"lua(

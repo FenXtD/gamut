@@ -487,11 +487,12 @@ String tables are `assets/localization/*.vstrings`.
 The navmesh is built on first use from static colliders and terrain.
 
 - `nav.available() -> boolean`
-- `nav.find_path(from, to) -> {vector}, partial | nil`
+- `nav.agent_types() -> {string}`: agent types with their own navmesh (NavMeshSurfaces with an `agent_type`, sorted; the default one is not listed).
+- `nav.find_path(from, to, agent_type?) -> {vector}, partial | nil`: `agent_type` picks that type's navmesh, on this and the queries below; nil or a type no surface names is the default one.
 - `nav.find_path_2d(from, to) -> {vector}, partial | nil`: on the top-down 2D grid.
-- `nav.nearest(point, extent?) -> vector?`
-- `nav.raycast(from, to) -> hit, point, normal`: a straight walk along the surface.
-- `nav.random_point(seed?) -> vector?`
+- `nav.nearest(point, extent?, agent_type?) -> vector?`
+- `nav.raycast(from, to, agent_type?) -> hit, point, normal`: a straight walk along the surface.
+- `nav.random_point(seed?, agent_type?) -> vector?`
 - `nav.rebuild() -> boolean`
 
 ## ai
