@@ -18,6 +18,7 @@
 #include "gamut/scene/prefab.hpp"
 #include "gamut/scene/scene.hpp"
 
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -32,6 +33,20 @@
 
 namespace gamut::procgen {
 
+// Put on every object spawned for a point (ADR-2690): which point it is and the values the graph
+// gave it, so scripts and gameplay can vary spawned objects by them (procgen.point in Luau). It is
+// transient with its object, so never saved.
+struct ProceduralPointComponent {
+    std::uint32_t index{0}; // the point's place in ProceduralResult::points
+    std::uint32_t seed{0};  // ProceduralPoint::seed, stable across rebuilds
+    float density{1.0f};
+    // The graph's attribute names (shared by every point of one spawn) and this point's values.
+    std::shared_ptr<const std::vector<std::string>> names;
+    std::array<float, graph::kMaxPointAttributes> attributes{};
+    // The attribute's value, or nothing when the graph has no attribute of that name.
+    [[nodiscard]] std::optional<float> attribute(std::string_view name) const noexcept;
+};
+
 struct PcgSpawnOptions {
     // Project-relative asset path -> asset UUID (nil when unknown). Needed for meshes and prefabs.
     std::function<Uuid(std::string_view path)> resolve;
@@ -40,6 +55,7 @@ struct PcgSpawnOptions {
     // What points without an asset show ("" = they are skipped).
     std::string default_primitive{"cube"};
     std::string name{"Point"}; // entity name prefix: "Point 12"
+    bool point_data{true};     // add a ProceduralPointComponent to each spawned object (ADR-2690)
 };
 
 struct PcgSpawnStats {

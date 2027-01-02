@@ -155,6 +155,33 @@ int procgen_evaluate(lua_State* L) {
     return 1;
 }
 
+// procgen.point(entity) -> {index, seed, density, attributes} or nil (ADR-2690): what a
+// ProceduralGraph spawned `entity` for, nil for any other entity.
+int procgen_point(lua_State* L) {
+    auto& s = scene_of(L);
+    const Entity e = check_entity(L, 1);
+    const auto* pd = s.world().alive(e) ? s.world().get<procgen::ProceduralPointComponent>(e) : nullptr;
+    if (!pd) {
+        lua_pushnil(L);
+        return 1;
+    }
+    lua_createtable(L, 0, 4);
+    lua_pushnumber(L, static_cast<double>(pd->index));
+    lua_setfield(L, -2, "index");
+    lua_pushnumber(L, static_cast<double>(pd->seed));
+    lua_setfield(L, -2, "seed");
+    lua_pushnumber(L, pd->density);
+    lua_setfield(L, -2, "density");
+    const std::size_t n = pd->names ? std::min(pd->names->size(), pd->attributes.size()) : 0;
+    lua_createtable(L, 0, static_cast<int>(n));
+    for (std::size_t a = 0; a < n; ++a) {
+        lua_pushnumber(L, pd->attributes[a]);
+        lua_setfield(L, -2, (*pd->names)[a].c_str());
+    }
+    lua_setfield(L, -2, "attributes");
+    return 1;
+}
+
 // terrain.raycast(origin, direction, max_distance = 1000) -> {entity, point, normal, distance} or nil.
 // Exact against the heightfields; needs no physics world.
 int terrain_raycast(lua_State* L) {

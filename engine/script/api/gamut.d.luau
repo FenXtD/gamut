@@ -434,6 +434,7 @@ declare plugins: {
 
 declare procgen: {
     evaluate: (path: string, options: {[string]: any}?) -> {{[string]: any}},
+    point: (entity: Entity) -> {[string]: any}?,
 }
 
 declare profiler: {

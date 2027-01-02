@@ -99,12 +99,21 @@ Quat procedural_point_rotation(Vec3 up, float yaw) noexcept {
     return math::normalize(tilt * turn);
 }
 
+std::optional<float> ProceduralPointComponent::attribute(std::string_view name) const noexcept {
+    if (!names) return std::nullopt;
+    for (std::size_t a = 0; a < names->size() && a < attributes.size(); ++a)
+        if ((*names)[a] == name) return attributes[a];
+    return std::nullopt;
+}
+
 PcgSpawnStats spawn_procedural_points(scene::Scene& scene, Entity parent, const graph::ProceduralResult& result,
                                       const PcgSpawnOptions& options) {
     GAMUT_PROFILE_SCOPE("procgen.spawn_procedural_points");
     PcgSpawnStats stats;
     std::vector<std::optional<AssetPlan>> plans(std::max<std::size_t>(1, result.assets.size()));
     auto& w = scene.world();
+    std::shared_ptr<const std::vector<std::string>> names;
+    if (options.point_data) names = std::make_shared<const std::vector<std::string>>(result.attributes);
     for (std::size_t i = 0; i < result.points.size(); ++i) {
         const graph::ProceduralPoint& p = result.points[i];
         const std::size_t a = p.asset < plans.size() ? p.asset : 0;
@@ -139,6 +148,15 @@ PcgSpawnStats spawn_procedural_points(scene::Scene& scene, Entity parent, const 
             t->rotation = procedural_point_rotation(p.up, p.yaw) * t->rotation;
             t->scale = t->scale * p.scale;
         }
+        if (options.point_data) {
+            auto& pd = w.get<ProceduralPointComponent>(e) ? *w.get<ProceduralPointComponent>(e)
+                                                          : w.add<ProceduralPointComponent>(e);
+            pd.index = static_cast<std::uint32_t>(i);
+            pd.seed = p.seed;
+            pd.density = p.density;
+            pd.names = names;
+            pd.attributes = p.attributes;
+        }
         ++stats.spawned;
     }
     return stats;
@@ -158,6 +176,12 @@ void register_procedural_graph_components() {
                    {.tooltip = "What points without an asset show: cube, sphere, plane, cylinder or empty (skipped)"})
             .field(&C::project, "project", {.tooltip = "Let Project nodes land on the scene's terrain"})
             .field(&C::enabled, "enabled")
+            .commit();
+        using P = ProceduralPointComponent;
+        scene::Schema<P>("ProceduralPoint", "World")
+            .field(&P::index, "index", {.tooltip = "Which point of its ProceduralGraph this object was spawned for"})
+            .field(&P::seed, "seed", {.tooltip = "The point's seed, stable across rebuilds"})
+            .field(&P::density, "density", {.min = 0, .max = 1, .tooltip = "The point's density"})
             .commit();
         using V = ProceduralVolumeComponent;
         scene::Schema<V>("ProceduralVolume", "World")

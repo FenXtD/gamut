@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Objects spawned by procedural graphs carry their point's index, seed, density and attributes in a ProceduralPoint component, and Luau `procgen.point(entity)` reads them (ADR-2690).
 - Studio draws a selected Procedural Volume's box or ellipsoid and frames it by its size (ADR-2688).
 - Procedural graph rebuilds can be spread over updates within a time budget, and projecting graphs wait for a sculpted terrain to settle; Studio uses 8 ms and 8 frames so sculpting under large graphs stays interactive (ADR-2687).
 - Tilemaps: `tilemap::import_tiled_map` and `load_tiled_map_file` read Tiled JSON maps (`.tmj`) and tilesets (`.tsj`): finite and infinite orthogonal maps, CSV and base64 layers (uncompressed, zlib, gzip, zstd), group layers, flipped and turned tiles, layer tint, opacity and visibility, and a `collision` tile property; unsupported content is listed as warnings (ADR-2689).

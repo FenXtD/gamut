@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // The `procgen` script API over procedural graphs on disk (ADR-2503).
 #include "gamut/graph/procedural_graph.hpp"
+#include "gamut/procgen/pcg.hpp"
+#include "gamut/scene/scene.hpp"
 #include "gamut/script/script.hpp"
 
 #include "doctest.h"
@@ -117,6 +119,46 @@ TEST_CASE("script: procgen.evaluate returns named point attributes (ADR-2510)") 
         local r = procgen.evaluate("world/rocks.vpcg")[1]
         return p.attributes.age .. " " .. tostring(next(r.attributes))
     )") == "4 nil");
+}
+
+TEST_CASE("script: procgen.point reads what a spawned object's point carried (ADR-2690)") {
+    graph::ScriptGraph g;
+    g.domain = graph::GraphDomain::Procedural;
+    const std::uint32_t grid = g.add_node("pcg.grid");
+    g.node(grid)->inputs.set("count_x", json::Value(3.0));
+    g.node(grid)->inputs.set("count_z", json::Value(1.0));
+    const std::uint32_t set = g.add_node("pcg.set_attribute");
+    g.node(set)->inputs.set("name", json::Value("age"));
+    g.node(set)->inputs.set("source", json::Value("constant"));
+    g.node(set)->inputs.set("value", json::Value(4.0));
+    const std::uint32_t out = g.add_node(std::string(graph::kProceduralOutputNode));
+    REQUIRE(g.connect(grid, "points", set, "points"));
+    REQUIRE(g.connect(set, "points", out, "points"));
+    const graph::ProceduralResult r = graph::evaluate_procedural_graph(g, {});
+    REQUIRE(r.ok());
+    scene::Scene s;
+    const scene::Entity owner = s.create("Owner");
+    REQUIRE(procgen::spawn_procedural_points(s, owner, r).spawned == 3);
+    const auto* pd = s.world().get<procgen::ProceduralPointComponent>(s.children(owner)[1]);
+    REQUIRE(pd != nullptr);
+    CHECK(pd->index == 1);
+    CHECK(pd->seed == r.points[1].seed);
+    CHECK(pd->attribute("age") == 4.0f);
+    CHECK_FALSE(pd->attribute("height").has_value());
+    GraphDir d;
+    auto host = host_for(d);
+    CHECK(eval_str(*host, R"(
+        local p = procgen.point(scene.find("Point 2"))
+        return p.index .. " " .. p.attributes.age .. " " .. p.density .. " " .. tostring(procgen.point(scene.find("Owner")))
+    )",
+                   &s) == "2 4 1 nil");
+    // Spawning without point data adds nothing.
+    scene::Scene t;
+    const scene::Entity bare = t.create("Bare");
+    procgen::PcgSpawnOptions none;
+    none.point_data = false;
+    REQUIRE(procgen::spawn_procedural_points(t, bare, r, none).spawned == 3);
+    CHECK(t.world().count<procgen::ProceduralPointComponent>() == 0);
 }
 
 TEST_CASE("script: procgen.evaluate errors name the graph and respect the limit") {

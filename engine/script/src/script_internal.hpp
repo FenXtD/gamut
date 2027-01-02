@@ -1043,6 +1043,7 @@ int terrain_reset(lua_State* L);
 int terrain_paint_detail(lua_State* L);
 int terrain_set_paint_detail(lua_State* L);
 int procgen_evaluate(lua_State* L);
+int procgen_point(lua_State* L);
 int nav_available(lua_State* L);
 int nav_find_path(lua_State* L);
 int nav_find_path_2d(lua_State* L);
