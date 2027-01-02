@@ -990,6 +990,11 @@ if(Python3_Interpreter_FOUND)
         add_test(NAME gamut_release_tools COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/release_tests.py)
         set_tests_properties(gamut_release_tools PROPERTIES LABELS "tools")
     endif()
+    # clang-tidy result cache keys (ADR-2676).
+    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tools/clang_tidy_cache_tests.py AND EXISTS ${PROJECT_SOURCE_DIR}/tools/lint/run_clang_tidy.py)
+        add_test(NAME gamut_clang_tidy_cache COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/clang_tidy_cache_tests.py)
+        set_tests_properties(gamut_clang_tidy_cache PROPERTIES LABELS "tools")
+    endif()
     # Documentation drift: module map, ADR numbering, ADR citations in CHANGELOG.md.
     if(EXISTS ${PROJECT_SOURCE_DIR}/tools/lint/check_docs.py AND EXISTS ${PROJECT_SOURCE_DIR}/docs)
         add_test(NAME gamut_docs_lint COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/lint/check_docs.py ${PROJECT_SOURCE_DIR})

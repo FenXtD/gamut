@@ -35,6 +35,7 @@
 .DS_Store
 Thumbs.db
 .ccache/
+.clang-tidy-cache/
 __pycache__/
 # Per-project cooked asset cache (rebuilt on import)
 **/.gamut/cache/

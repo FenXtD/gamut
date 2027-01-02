@@ -145,7 +145,9 @@ jobs:
 
   clang-tidy:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # ADR-2676: a cold run (no cache to restore) analysed 520 files in 27 to 56 minutes on 4
+    # vCPUs and was cancelled at 60; warm runs reuse the clean results of unchanged files.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
       - name: Install Linux dependencies
@@ -158,8 +160,24 @@ jobs:
         # must include what it uses, so this lane also catches missing includes.
         # No build step: every header the analysed sources include (SDL_revision.h, build info,
         # embedded fonts and notices) is generated at configure time.
+      # ADR-2676: clean results keyed by the preprocessed file (comments kept), its flags, the
+      # clang-tidy version and .clang-tidy; only changed translation units are analysed again.
+      # Saved whatever the result (failures are never recorded), like the compiler cache.
+      - name: clang-tidy result cache
+        uses: actions/cache/restore@v6
+        with:
+          path: .clang-tidy-cache
+          key: clang-tidy-${{ github.sha }}
+          restore-keys: clang-tidy-
       - name: clang-tidy
-        run: python3 tools/lint/run_clang_tidy.py -p build -j $(nproc) --require-complete
+        id: tidy
+        run: python3 tools/lint/run_clang_tidy.py -p build -j $(nproc) --require-complete --cache .clang-tidy-cache
+      - name: Save clang-tidy result cache
+        if: always() && steps.tidy.outcome != 'skipped'
+        uses: actions/cache/save@v6
+        with:
+          path: .clang-tidy-cache
+          key: clang-tidy-${{ github.sha }}
 
   build-and-test:
     # ADR-1331. Debug jobs run every suite except the software-rendered GPU, editor and Studio

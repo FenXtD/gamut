@@ -3,7 +3,8 @@
 """Run clang-tidy (profile: .clang-tidy) over Gamut-owned sources.
 
 Usage:
-  tools/lint/run_clang_tidy.py [-p BUILD_DIR] [-j N] [--clang-tidy EXE] [--changed-since REF] [--require-complete] [PATH_FILTER...]
+  tools/lint/run_clang_tidy.py [-p BUILD_DIR] [-j N] [--clang-tidy EXE] [--changed-since REF] [--require-complete]
+                               [--cache DIR] [PATH_FILTER...]
 
 BUILD_DIR must contain compile_commands.json (every Gamut CMake configure writes one). Only
 translation units under engine/, editor/, tools/ and apps/ are analysed; fetched and vendored
@@ -15,11 +16,19 @@ Sources the host build does not compile (the Android entry point) are analysed w
 command of a host source that has the same includes (HOST_PROXIES). --require-complete (used by
 CI) fails when a git-tracked engine/editor/tools/apps .cpp file is neither in the compile
 database nor proxied, so new platform-specific files cannot escape the gate unnoticed.
+
+--cache DIR (ADR-2676) skips translation units whose clean result is already recorded there. A
+result's key hashes the clang-tidy version, every .clang-tidy file, the file's compile arguments
+and the file preprocessed with comments kept (`-E -C`), so an edit to the file, to any header it
+includes or to a NOLINT comment analyses it again. Only clean results are recorded: a file with
+diagnostics, or one that does not preprocess, is always analysed. A full run (no filters, no
+--changed-since) removes the entries it did not use, so the folder stays the size of one run.
 """
 from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import hashlib
 import json
 import os
 import shlex
@@ -107,6 +116,62 @@ def find_clang_tidy(explicit: str | None) -> str:
     sys.exit("error: clang-tidy not found (install clang-tidy or pass --clang-tidy)")
 
 
+# Compile-command options that only name outputs or dependency files: dropped when preprocessing.
+_OUTPUT_OPTS_WITH_VALUE = {"-o", "-MF", "-MT", "-MQ"}
+_OUTPUT_OPTS = {"-c", "-MD", "-MMD", "-M", "-MM"}
+_LAUNCHERS = {"ccache", "sccache", "distcc"}
+
+
+def entry_argv(entry: dict) -> list[str]:
+    return list(entry["arguments"]) if "arguments" in entry else shlex.split(entry["command"])
+
+
+def preprocess_argv(argv: list[str]) -> list[str]:
+    """The compile command turned into `-E -C` to standard output (comments kept for NOLINT)."""
+    while argv and Path(argv[0]).name in _LAUNCHERS:
+        argv = argv[1:]
+    out, i = [], 0
+    while i < len(argv):
+        a = argv[i]
+        i += 1
+        if a in _OUTPUT_OPTS_WITH_VALUE:
+            i += 1  # and its value
+        elif a in _OUTPUT_OPTS or a[:3] in ("-MF", "-MT", "-MQ") or (a.startswith("-o") and not a.startswith("-obj")):
+            pass
+        else:
+            out.append(a)
+    return out[:1] + ["-E", "-C", "-o", "-"] + out[1:]
+
+
+def config_fingerprint(exe: str) -> str:
+    """clang-tidy's version and every .clang-tidy profile in the repository."""
+    h = hashlib.sha256()
+    ver = subprocess.run([exe, "--version"], capture_output=True, text=True)
+    h.update(ver.stdout.encode())
+    configs = subprocess.run(["git", "ls-files", "--", ".clang-tidy", "*/.clang-tidy"], cwd=ROOT,
+                             capture_output=True, text=True).stdout.split()
+    for c in sorted(configs):
+        h.update(c.encode() + b"\0")
+        try:
+            h.update((ROOT / c).read_bytes())
+        except OSError:
+            pass
+    return h.hexdigest()
+
+
+def result_key(config: str, rel: str, entry: dict, extra_args: list[str]) -> str | None:
+    """Key of a file's clang-tidy result, or None when it does not preprocess."""
+    argv = entry_argv(entry)
+    pre = subprocess.run(preprocess_argv(argv), cwd=entry.get("directory", ROOT), capture_output=True)
+    if pre.returncode != 0:
+        return None
+    h = hashlib.sha256()
+    h.update(config.encode() + b"\0" + rel.encode() + b"\0")
+    h.update(json.dumps([argv, extra_args]).encode() + b"\0")
+    h.update(pre.stdout)
+    return h.hexdigest()
+
+
 def changed_files(ref: str) -> set[str]:
     out = subprocess.run(["git", "diff", "--name-only", ref, "--"], cwd=ROOT, check=True, capture_output=True, text=True)
     return {line.strip() for line in out.stdout.splitlines() if line.strip()}
@@ -120,6 +185,7 @@ def main() -> int:
     ap.add_argument("--changed-since", help="only analyse files changed since this git ref")
     ap.add_argument("--require-complete", action="store_true",
                     help="fail if a tracked owned source is missing from the compile database")
+    ap.add_argument("--cache", help="skip files whose clean result is recorded in this folder (ADR-2676)")
     ap.add_argument("filters", nargs="*")
     args = ap.parse_args()
 
@@ -157,12 +223,10 @@ def main() -> int:
         proxy = proxies[0]
         if target in by_file or any(p not in by_file for p in proxies) or not (ROOT / target).is_file():
             continue
-        def argv(e: dict) -> list[str]:
-            return list(e["arguments"]) if "arguments" in e else shlex.split(e["command"])
-        base = argv(by_file[proxy])
+        base = entry_argv(by_file[proxy])
         src = str((ROOT / proxy).resolve())
         dst = str((ROOT / target).resolve())
-        extra = [f for p in proxies[1:] for f in include_flags(argv(by_file[p]))]
+        extra = [f for p in proxies[1:] for f in include_flags(entry_argv(by_file[p]))]
         extra += [f"-I{(ROOT / d).resolve()}" for d in PROXY_STUB_INCLUDES.get(target, [])]
         cmd = [dst if (a == src or a.endswith("/" + proxy) or a == proxy) else a for a in base]
         cmd = cmd[:1] + extra + cmd[1:]
@@ -195,24 +259,44 @@ def main() -> int:
 
     exe = find_clang_tidy(args.clang_tidy)
     print(f"{Path(exe).name}: analysing {len(files)} files with {args.jobs} jobs", flush=True)
+    extra_args = ["--quiet", "--extra-arg=-Wno-unknown-warning-option"]
+    cache_dir = Path(args.cache).resolve() if args.cache else None
+    config = ""
+    if cache_dir:
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        config = config_fingerprint(exe)
 
-    def run(rel: str) -> tuple[str, int, str]:
-        proc = subprocess.run([exe, "-p", str(db_path.parent), "--quiet", "--extra-arg=-Wno-unknown-warning-option", rel], cwd=ROOT, capture_output=True, text=True)
+    def run(rel: str) -> tuple[str, int, str, str | None, bool]:
+        key = result_key(config, rel, by_file[rel], extra_args) if cache_dir and rel in by_file else None
+        if key and (cache_dir / key).is_file():
+            return rel, 0, "", key, True
+        proc = subprocess.run([exe, "-p", str(db_path.parent), *extra_args, rel], cwd=ROOT, capture_output=True, text=True)
         out = "\n".join(l for l in (proc.stdout + proc.stderr).splitlines()
                         if l and not l.endswith("warnings generated.") and "Suppressed" not in l
                         and "Use -header-filter" not in l and "non-user code" not in l)
-        return rel, proc.returncode, out
+        if key and proc.returncode == 0:
+            (cache_dir / key).write_bytes(b"")  # clean result of exactly this input
+        return rel, proc.returncode, out, key, False
 
-    failed = 0
+    failed = cached = 0
+    used: set[str] = set()
     with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
-        for i, (rel, code, out) in enumerate(pool.map(run, files), 1):
-            status = "ok" if code == 0 else "FAIL"
+        for i, (rel, code, out, key, hit) in enumerate(pool.map(run, files), 1):
+            status = "ok (cached)" if hit else "ok" if code == 0 else "FAIL"
             print(f"[{i}/{len(files)}] {status} {rel}", flush=True)
+            cached += hit
+            if key:
+                used.add(key)
             if code != 0:
                 failed += 1
                 if out:
                     print(out, flush=True)
-    print(f"clang-tidy: {failed} of {len(files)} files with diagnostics")
+    if cache_dir and not args.filters and not args.changed_since:
+        for stale in cache_dir.iterdir():
+            if stale.is_file() and stale.name not in used:
+                stale.unlink(missing_ok=True)
+    note = f" ({cached} clean results reused from {args.cache})" if cache_dir else ""
+    print(f"clang-tidy: {failed} of {len(files)} files with diagnostics{note}")
     return 1 if failed else 0
 
 
