@@ -81,10 +81,12 @@ std::vector<NodeDesc> build_library() {
          {points(), pin("center", T::Vector, vec(0, 0, 0)), pin("size", T::Vector, vec(10, 10, 10))}, inside_outside(),
          "Splits the points by whether they lie inside the box of `size` centred on center (a clearing, a road corridor).");
     node("pcg.self_prune", "Filter", "Self Prune", {points(), pin("radius", T::Number, Value(1.0))}, {points()},
-         "Removes points until no two are closer than radius, visiting them in a random order fixed per point.");
+         "Removes points until no two are closer than radius (straight-line, 3D), visiting them in a random order "
+         "fixed per point.");
     node("pcg.difference", "Filter", "Difference",
          {points(), pin("exclude", T::Points), pin("radius", T::Number, Value(1.0))}, {points()},
-         "Removes the points within radius of any point in exclude: keeps bushes off paths, grass away from rocks.");
+         "Removes the points within radius of any point in exclude: keeps bushes off paths, grass away from rocks. "
+         "Distance is straight-line (3D), so project both sets onto the same surface to clear across the ground.");
 
     // Combine and modify.
     node("pcg.merge", "Combine", "Merge", {pin("a", T::Points), pin("b", T::Points)}, {points()},
