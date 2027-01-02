@@ -2588,6 +2588,7 @@ struct Headless {
 
     Status start_world() {
         streamer.reset();
+        nav.set_streaming_extent(std::nullopt);
         std::string world_path;
         scene.world().each<world::WorldStreamingComponent>([&](const world::WorldStreamingComponent& w) {
             if (world_path.empty()) world_path = w.world;
@@ -2597,6 +2598,8 @@ struct Headless {
         if (!file) return std::move(file).error();
         auto desc = world::load_world_file(*file);
         if (!desc) return std::move(desc).error();
+        // The navmesh tile grid covers every cell, so streaming swaps tiles only (ADR-2706).
+        if (const math::Aabb box = world::world_extent(*desc); box.valid()) nav.set_streaming_extent(box);
         streamer = std::make_unique<world::WorldStreamer>(std::move(*desc), proj->root(), nullptr, world::Dependencies{},
                                                           stream_settings);
         return {};

@@ -849,6 +849,16 @@ std::vector<std::uint64_t> tile_hashes(const Geometry& geo, const TileLayout& L,
     return h;
 }
 
+// Tile cache key (ADR-2706): the tile's content hash, where it sits in which grid, and the area
+// cost table (costs renumber Detour area ids, so a tile cooked under other costs means other costs).
+std::uint64_t tile_cache_key(const TileLayout& L, int index, std::uint64_t content, const std::array<float, 64>& area_costs) {
+    Hasher h;
+    h.value(content), h.value(L.settings_hash), h.value(L.orig[0]), h.value(L.orig[2]), h.value(L.tile_world);
+    h.value(L.tile_cells), h.value(L.max_polys), h.value(index % std::max(L.tw, 1)), h.value(index / std::max(L.tw, 1));
+    h.bytes(area_costs.data(), sizeof(float) * area_costs.size());
+    return h.h;
+}
+
 } // namespace
 
 // ---- system ---------------------------------------------------------------------------------------
@@ -867,6 +877,9 @@ struct NavigationSystem::BuildJob {
     std::vector<std::uint64_t> geo_hashes;
     std::vector<std::uint8_t> obstacle_tiles;
     std::vector<CachedTile> cache;
+    // Tile cache (ADR-2706): per entry of `build`, its key and the cooked bytes when cached.
+    std::vector<std::uint64_t> keys;
+    std::vector<std::shared_ptr<const std::vector<unsigned char>>> reuse;
 };
 
 struct NavigationSystem::Cooked {
@@ -882,6 +895,8 @@ struct NavigationSystem::Cooked {
         unsigned char* data{nullptr}; // nullptr: the tile has nothing walkable (removes the old one)
         int size{0};
         bool carved{false}; // cooked from a cached heightfield (ADR-2604)
+        bool reused{false}; // copied from the tile cache (ADR-2706)
+        std::uint64_t key{0};
         std::shared_ptr<const rcCompactHeightfield> keep; // freshly voxelised heightfield to cache
     };
     TileLayout layout;
@@ -952,6 +967,38 @@ struct NavigationSystem::Impl {
     std::array<float, 64> area_costs{}; // of the live mesh (ADR-1229)
     std::vector<CachedTile> carve_cache; // per tile of `layout` (ADR-2604); empty entries = none
     std::uint64_t carve_bytes{0};
+    // Cooked tiles by content key (ADR-2706). Survives full rebuilds and grid changes: the key
+    // holds the tile's grid position, so a tile only matches where it was cooked.
+    struct CookedTile {
+        std::shared_ptr<const std::vector<unsigned char>> bytes;
+        std::uint64_t used{0};
+    };
+    std::unordered_map<std::uint64_t, CookedTile> tile_cache;
+    std::uint64_t tile_cache_bytes{0}, tile_cache_tick{0};
+    std::optional<math::Aabb> extent; // ADR-2706
+    void cache_tile(std::uint64_t key, const unsigned char* data, int size) {
+        if (!data || size <= 0 || static_cast<std::uint64_t>(size) > settings.tile_cache_bytes) return;
+        auto [it, fresh] = tile_cache.try_emplace(key);
+        if (!fresh) {
+            it->second.used = ++tile_cache_tick;
+            return;
+        }
+        it->second = {std::make_shared<const std::vector<unsigned char>>(data, data + size), ++tile_cache_tick};
+        tile_cache_bytes += static_cast<std::uint64_t>(size);
+        if (tile_cache_bytes <= settings.tile_cache_bytes) return;
+        // Over budget: drop the least recently used quarter (at least enough to fit) in one pass.
+        std::vector<std::pair<std::uint64_t, std::uint64_t>> by_use; // (used, key)
+        by_use.reserve(tile_cache.size());
+        for (const auto& [k, e] : tile_cache) by_use.emplace_back(e.used, k);
+        std::sort(by_use.begin(), by_use.end());
+        const std::uint64_t target = settings.tile_cache_bytes - settings.tile_cache_bytes / 4;
+        for (const auto& [used, k] : by_use) {
+            if (tile_cache_bytes <= target) break;
+            auto e = tile_cache.find(k);
+            tile_cache_bytes -= e->second.bytes->size();
+            tile_cache.erase(e);
+        }
+    }
     std::array<float, DT_CROWD_MAX_QUERY_FILTER_TYPE> filter_scales{1.0f}; // crowd filter k: area_cost_scale (ADR-1231)
     int filter_count{1};
     float check_timer{0};
@@ -1174,7 +1221,13 @@ NavigationSystem::BuildJob NavigationSystem::gather(Scene& scene) {
     gather_obstacles(scene, s, geo);
     stats_.obstacles = static_cast<std::uint32_t>(geo.obstacles.size());
     ++stats_.builds;
-    if (wants_tiles(geo, s)) {
+    // A streaming extent (ADR-2706) fixes the grid over the whole world, whatever cells are loaded.
+    const bool streaming = im.extent && im.extent->valid() && !geo.tris.empty();
+    if (streaming) {
+        geo.bmin[0] = std::min(geo.bmin[0], im.extent->min.x), geo.bmax[0] = std::max(geo.bmax[0], im.extent->max.x);
+        geo.bmin[2] = std::min(geo.bmin[2], im.extent->min.z), geo.bmax[2] = std::max(geo.bmax[2], im.extent->max.z);
+    }
+    if (streaming || wants_tiles(geo, s)) {
         const rcConfig cfg = make_grid_config(geo, s, true);
         job.layout = make_tile_layout(geo, s, cfg);
         job.hashes = tile_hashes(geo, job.layout, &job.geo_hashes, &job.obstacle_tiles);
@@ -1187,6 +1240,18 @@ NavigationSystem::BuildJob NavigationSystem::gather(Scene& scene) {
                 job.build.push_back(i);
         // Cached heightfields stay valid for any build on the same grid, incremental or not.
         if (im.mesh && job.layout.same_grid(im.layout) && im.carve_cache.size() == job.hashes.size()) job.cache = im.carve_cache;
+        if (im.settings.tile_cache_bytes > 0) {
+            job.keys.resize(job.build.size());
+            job.reuse.resize(job.build.size());
+            for (std::size_t i = 0; i < job.build.size(); ++i) {
+                const int t = job.build[i];
+                job.keys[i] = tile_cache_key(job.layout, t, job.hashes[static_cast<std::size_t>(t)], geo.area_costs);
+                if (auto it = im.tile_cache.find(job.keys[i]); it != im.tile_cache.end()) {
+                    it->second.used = ++im.tile_cache_tick;
+                    job.reuse[i] = it->second.bytes;
+                }
+            }
+        }
         const unsigned hw = std::max(1u, std::thread::hardware_concurrency());
         job.threads = im.settings.build_threads ? im.settings.build_threads : std::min(hw, 8u);
     }
@@ -1328,8 +1393,9 @@ std::shared_ptr<NavigationSystem::Cooked> NavigationSystem::cook_tiles(BuildJob 
             cached[i] = job.cache[t].chf.get();
     }
     std::vector<int> slot(static_cast<std::size_t>(L.count()), -1);
+    const auto reused = [&](std::size_t i) { return i < job.reuse.size() && job.reuse[i]; };
     for (std::size_t i = 0; i < job.build.size(); ++i)
-        if (!cached[i]) slot[static_cast<std::size_t>(job.build[i])] = static_cast<int>(i);
+        if (!cached[i] && !reused(i)) slot[static_cast<std::size_t>(job.build[i])] = static_cast<int>(i);
     std::vector<std::vector<int>> buckets(job.build.size());
     const int ntris = geo.triangle_count();
     for (int t = 0; t < ntris; ++t) {
@@ -1356,6 +1422,17 @@ std::shared_ptr<NavigationSystem::Cooked> NavigationSystem::cook_tiles(BuildJob 
             Cooked::Tile& t = out->tiles[i];
             t.x = job.build[i] % L.tw;
             t.z = job.build[i] / L.tw;
+            if (i < job.keys.size()) t.key = job.keys[i];
+            if (reused(i)) { // cooked before with this exact content (ADR-2706)
+                const std::vector<unsigned char>& b = *job.reuse[i];
+                t.data = static_cast<unsigned char*>(dtAlloc(static_cast<int>(b.size()), DT_ALLOC_PERM));
+                if (t.data) {
+                    std::memcpy(t.data, b.data(), b.size());
+                    t.size = static_cast<int>(b.size());
+                    t.reused = true;
+                    continue;
+                }
+            }
             const auto idx = static_cast<std::size_t>(job.build[i]);
             const bool under_obstacle = idx < job.obstacle_tiles.size() && job.obstacle_tiles[idx];
             t.carved = cached[i] != nullptr;
@@ -1583,12 +1660,18 @@ Status NavigationSystem::install_tiles(Scene& scene, std::shared_ptr<Cooked> c) 
         for (Cooked::Tile& t : c->tiles) {
             if (const dtTileRef ref = im.mesh->getTileRefAt(t.x, t.z, 0)) im.mesh->removeTile(ref, nullptr, nullptr);
             if (!t.data) continue;
+            if (!t.reused && t.key) im.cache_tile(t.key, t.data, t.size); // ADR-2706
             if (dtStatusFailed(im.mesh->addTile(t.data, t.size, DT_TILE_FREE_DATA, 0, nullptr))) return false;
             t.data = nullptr; // owned by the navmesh
         }
         return true;
     };
     stats_.tiles_rebuilt = static_cast<std::uint32_t>(c->tiles.size());
+    stats_.tiles_reused = static_cast<std::uint32_t>(std::count_if(c->tiles.begin(), c->tiles.end(), [](const Cooked::Tile& t) { return t.reused; }));
+    const auto cache_stats = [&] {
+        stats_.tile_cache_entries = static_cast<std::uint32_t>(im.tile_cache.size());
+        stats_.tile_cache_bytes = im.tile_cache_bytes;
+    };
     stats_.tiles_carved = static_cast<std::uint32_t>(std::count_if(c->tiles.begin(), c->tiles.end(), [](const Cooked::Tile& t) { return t.carved; }));
     // Carve cache (ADR-2604): keep the new heightfields of tiles under obstacles within the budget,
     // drop those no obstacle touches any more, and everything when the grid changed.
@@ -1625,6 +1708,7 @@ Status NavigationSystem::install_tiles(Scene& scene, std::shared_ptr<Cooked> c) 
         }
         im.hashes = c->hashes;
         update_cache();
+        cache_stats();
         im.apply_area_costs(c->area_costs);
         count_mesh();
         stats_.valid = true;
@@ -1656,6 +1740,7 @@ Status NavigationSystem::install_tiles(Scene& scene, std::shared_ptr<Cooked> c) 
         return Error{ErrorCode::Unknown, "navmesh build failed: detour tiled init"};
     }
     count_mesh();
+    cache_stats();
     if (stats_.tiles == 0) { // nothing walkable anywhere
         im.release();
         stats_.build_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - c->t0).count();
@@ -1763,6 +1848,7 @@ void NavigationSystem::sync_agent_types(Scene& scene) {
         }
         auto n = std::make_unique<NavigationSystem>(im.settings);
         n->impl_->type = t;
+        n->impl_->extent = im.extent;
         next.push_back(std::move(n));
     }
     // Systems of types no surface names any more go away; their agents fall back to this one.
@@ -1774,6 +1860,21 @@ bool NavigationSystem::owns(const NavAgentComponent& agent) const noexcept {
     if (!im.type.empty()) return agent.agent_type == im.type;
     return agent.agent_type.empty() || !im.sub(agent.agent_type);
 }
+
+void NavigationSystem::set_streaming_extent(const std::optional<math::Aabb>& extent) {
+    Impl& im = *impl_;
+    const auto same = [](const std::optional<math::Aabb>& a, const std::optional<math::Aabb>& b) {
+        if (a.has_value() != b.has_value()) return false;
+        return !a || (a->min.x == b->min.x && a->min.z == b->min.z && a->max.x == b->max.x && a->max.z == b->max.z);
+    };
+    if (!same(im.extent, extent)) {
+        im.extent = extent;
+        im.signature = 0; // the grid changes: rebuild at the next check
+    }
+    for (auto& n : im.subs) n->set_streaming_extent(extent);
+}
+
+const std::optional<math::Aabb>& NavigationSystem::streaming_extent() const noexcept { return impl_->extent; }
 
 std::string_view NavigationSystem::agent_type() const noexcept { return impl_->type; }
 
@@ -1975,14 +2076,17 @@ void NavigationSystem::update(Scene& scene, float dt) {
     // Agents present in the scene.
     bool any_agents = false;
     w.each<NavAgentComponent>([&](Entity, NavAgentComponent& c) { any_agents = any_agents || owns(c); });
-    if (!any_agents && im.agents.empty()) return;
-
-    // Build on first use, then rebuild periodically when static geometry changes.
+    // Build on first use, then rebuild periodically when static geometry changes. A navmesh that
+    // only answers queries (scripts, AI, no agents) keeps being checked once built, so streamed
+    // cells (ADR-2706) and edits reach it too; a scene nothing has asked for a navmesh stays free.
+    const bool used = any_agents || !im.agents.empty();
+    if (!used && stats_.builds == 0) return;
     im.check_timer -= dt;
-    if (stats_.builds == 0 || im.pending.valid() || (im.surface.auto_rebuild && im.check_timer <= 0)) {
+    if ((used && stats_.builds == 0) || im.pending.valid() || (im.surface.auto_rebuild && im.check_timer <= 0)) {
         im.check_timer = im.settings.rebuild_check_interval;
         if (auto st = ensure_built_async_self(scene); !st) GAMUT_LOG_WARN("navigation", "{}", st.error().message);
     }
+    if (!used) return;
     if (!im.crowd) return;
 
     // Drop agents whose entity or component disappeared.

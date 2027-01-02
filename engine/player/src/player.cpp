@@ -459,9 +459,11 @@ Result<PlayerReport> run(const PlayerOptions& o) {
     const bool deterministic = o.max_frames != 0 || !o.replay.empty() || !o.record.empty();
     std::unique_ptr<world::WorldStreamer> streamer;
     std::uint32_t peak_cells = 0, peak_proxies = 0;
+    std::optional<math::Aabb> nav_extent; // the navmesh tile grid covers every cell (ADR-2706)
     auto start_world = [&]() -> Status {
         world::bind(scene, nullptr);
         streamer.reset();
+        nav_extent.reset();
         std::string world_path;
         scene.world().each<world::WorldStreamingComponent>([&](const world::WorldStreamingComponent& w) {
             if (world_path.empty()) world_path = w.world;
@@ -477,6 +479,7 @@ Result<PlayerReport> run(const PlayerOptions& o) {
         world::StreamerSettings ws;
         if (!o.connect.empty()) ws.skip_components = {"NetworkIdentity"};
         ws.skip_existing = !o.connect.empty() || o.host;
+        if (const math::Aabb box = world::world_extent(*desc); box.valid()) nav_extent = box;
         streamer = std::make_unique<world::WorldStreamer>(std::move(*desc), proj->root(), deterministic ? nullptr : &workers,
                                                           runtime::world_dependencies(cache), ws);
         return {};
@@ -1376,6 +1379,7 @@ Result<PlayerReport> run(const PlayerOptions& o) {
                 if (c.id != net::kServerId && !c.player.is_null() && scene.world().alive(c.player))
                     remote_players.push_back(scene.world_matrix(c.player).transform_point({}));
         stream_world(dt);
+        nav.set_streaming_extent(nav_extent); // before the navigation systems check for changes
         view->renderer().set_frame_time(dt);
         // Surface-shader time follows game time, not the wall clock: animated materials pause
         // with the game and fixed-frame runs render the same pixels every time (ADR-0102).

@@ -1258,8 +1258,8 @@
    "area": "AI and navigation",
    "group": "Gameplay",
    "gamut": 3.5,
-   "gamut_evidence": "Behaviour trees, utility AI, perception, environment queries, smart objects with reservable slots (ADR-2683), a 500-agent benchmark (ADR-2684), Recast/Detour with several agent sizes per scene (ADR-2699), nav links, areas and obstacle carving (ADR-2604)",
-   "gap": "No StateTree or Mass-class crowds of thousands; agents avoid only their own agent type; navmesh tiles do not stream with world cells; NavObstacle carving (ADR-2604) still re-runs region and detail building per tile",
+   "gamut_evidence": "Behaviour trees, utility AI, perception, environment queries, smart objects with reservable slots (ADR-2683), a 500-agent benchmark (ADR-2684), Recast/Detour with several agent sizes per scene (ADR-2699), navmesh tiles that stream with world cells and a cooked-tile cache (ADR-2706), nav links, areas and obstacle carving (ADR-2604)",
+   "gap": "No StateTree or Mass-class crowds of thousands; agents avoid only their own agent type; streamed navmesh tiles (ADR-2706) are cooked at run time, with no offline per-cell bake; NavObstacle carving (ADR-2604) still re-runs region and detail building per tile",
    "godot": 3,
    "godot_features": [
     {

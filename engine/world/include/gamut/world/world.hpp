@@ -85,6 +85,9 @@ struct WorldDesc {
 [[nodiscard]] json::Value world_to_json(const WorldDesc& world);
 [[nodiscard]] Result<WorldDesc> load_world_file(const fs::Path& path);
 [[nodiscard]] Status save_world_file(const WorldDesc& world, const fs::Path& path);
+// The union of every cell's bounds (invalid for a world without cells): what a navmesh tile grid
+// must cover so cells streaming in and out never change it (ADR-2706).
+[[nodiscard]] math::Aabb world_extent(const WorldDesc& world) noexcept;
 
 // --- Components -------------------------------------------------------------------------------
 

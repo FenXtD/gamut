@@ -1515,3 +1515,145 @@ TEST_CASE("navigation: agent types are reflected and serialize (ADR-2699)") {
     CHECK(surf->agent_type == "Large");
     CHECK(surf->agent_radius == doctest::Approx(0.8f));
 }
+
+TEST_CASE("navigation: a streaming extent keeps the tile grid while cells load and unload (ADR-2706)") {
+    // Four 20 x 20 m cells in a row along x; only the west one is loaded at first.
+    const auto cell = [](Scene& s, int i) { return box(s, {-30.0f + 20.0f * static_cast<float>(i), -0.5f, 0}, {20, 1, 20}, "Cell"); };
+    const auto surface = [](Scene& s) {
+        NavMeshSurfaceComponent c;
+        c.tile_size = 6.0f;
+        s.world().add<NavMeshSurfaceComponent>(s.create("Navigation"), c);
+    };
+    math::Aabb world;
+    world.expand({-40, -1, -10});
+    world.expand({40, 0, 10});
+
+    SUBCASE("without an extent a cell beyond the loaded bounds rebuilds every tile") {
+        Scene s;
+        surface(s);
+        cell(s, 0);
+        NavigationSystem nav;
+        REQUIRE(nav.ensure_built(s).ok());
+        cell(s, 1);
+        REQUIRE(nav.ensure_built(s).ok());
+        CHECK(nav.stats().tiles_rebuilt == nav.stats().tiles); // the grid grew: full rebuild
+    }
+
+    SUBCASE("with an extent cells swap only their tiles and revisits reuse cooked tiles") {
+        Scene s;
+        surface(s);
+        cell(s, 0);
+        NavigationSystem nav;
+        nav.set_streaming_extent(world);
+        CHECK(nav.streaming_extent().has_value());
+        REQUIRE(nav.ensure_built(s).ok());
+        REQUIRE(nav.valid());
+        const std::uint32_t west_tiles = nav.stats().tiles;
+        CHECK(west_tiles >= 9);
+        std::vector<math::Vec3> path;
+        bool partial = false;
+
+        // Stream the next cell in: only the tiles it covers (plus the shared border) re-cook.
+        Entity east = cell(s, 1);
+        REQUIRE(nav.ensure_built(s).ok());
+        const std::uint32_t both_tiles = nav.stats().tiles, first_cook = nav.stats().tiles_rebuilt;
+        const std::uint32_t both_polys = nav.stats().polygons;
+        CHECK(both_tiles > west_tiles);
+        CHECK(first_cook < both_tiles);
+        CHECK(nav.stats().tiles_reused == 0);
+        CHECK(nav.stats().tile_cache_entries >= both_tiles);
+        CHECK(nav.stats().tile_cache_bytes > 0);
+        REQUIRE(nav.find_path({-35, 0, 0}, {-5, 0, 0}, path, &partial));
+        CHECK_FALSE(partial);
+
+        // Stream it out: its tiles go away and the path stops at the border.
+        s.destroy(east);
+        REQUIRE(nav.ensure_built(s).ok());
+        CHECK(nav.stats().tiles == west_tiles);
+        CHECK(nav.stats().tiles_rebuilt < both_tiles);
+        const bool found = nav.find_path({-35, 0, 0}, {-5, 0, 0}, path, &partial);
+        CHECK((!found || partial));
+
+        // Stream it back in: every walkable tile comes from the cache, nothing is cooked.
+        east = cell(s, 1);
+        REQUIRE(nav.ensure_built(s).ok());
+        CHECK(nav.stats().tiles == both_tiles);
+        CHECK(nav.stats().polygons == both_polys);
+        CHECK(nav.stats().tiles_rebuilt == first_cook);
+        CHECK(nav.stats().tiles_reused > 0);
+        REQUIRE(nav.find_path({-35, 0, 0}, {-5, 0, 0}, path, &partial));
+        CHECK_FALSE(partial);
+        CHECK(horizontal(path.back(), {-5, 0, 0}) < 0.3f);
+
+        // The far cells load without touching the grid either.
+        cell(s, 3);
+        REQUIRE(nav.ensure_built(s).ok());
+        CHECK(nav.stats().tiles_rebuilt < nav.stats().tiles);
+
+        // Clearing the extent fits the grid to the loaded geometry again. Cells 0 to 3 now span the
+        // whole extent, so the fitted grid is the same one and nothing re-cooks.
+        const std::uint32_t builds = nav.stats().builds;
+        nav.set_streaming_extent(std::nullopt);
+        CHECK_FALSE(nav.streaming_extent().has_value());
+        REQUIRE(nav.ensure_built(s).ok());
+        CHECK(nav.stats().builds == builds + 1);
+        CHECK(nav.stats().tiles_rebuilt == 0);
+        CHECK(nav.valid());
+    }
+
+    SUBCASE("a zero tile cache budget cooks every time") {
+        Scene s;
+        surface(s);
+        cell(s, 0);
+        NavigationSettings settings;
+        settings.tile_cache_bytes = 0;
+        NavigationSystem nav(settings);
+        nav.set_streaming_extent(world);
+        REQUIRE(nav.ensure_built(s).ok());
+        Entity east = cell(s, 1);
+        REQUIRE(nav.ensure_built(s).ok());
+        s.destroy(east);
+        REQUIRE(nav.ensure_built(s).ok());
+        cell(s, 1);
+        REQUIRE(nav.ensure_built(s).ok());
+        CHECK(nav.stats().tiles_reused == 0);
+        CHECK(nav.stats().tile_cache_entries == 0);
+    }
+
+    SUBCASE("agent types share the extent") {
+        Scene s;
+        NavMeshSurfaceComponent big;
+        big.tile_size = 6.0f;
+        big.agent_type = "ogre";
+        big.agent_radius = 1.0f;
+        s.world().add<NavMeshSurfaceComponent>(s.create("Ogres"), big);
+        surface(s);
+        cell(s, 0);
+        NavigationSystem nav;
+        nav.set_streaming_extent(world);
+        REQUIRE(nav.ensure_built(s).ok());
+        NavigationSystem& ogre = nav.for_agent_type("ogre");
+        REQUIRE(&ogre != &nav);
+        CHECK(ogre.streaming_extent().has_value());
+        cell(s, 1);
+        REQUIRE(nav.ensure_built(s).ok());
+        CHECK(ogre.stats().tiles_rebuilt < ogre.stats().tiles);
+    }
+}
+
+TEST_CASE("navigation: a navmesh with no agents still follows geometry changes once built (ADR-2706)") {
+    Scene s;
+    box(s, {-10, -0.5f, 0}, {20, 1, 20}, "West");
+    NavigationSystem nav;
+    nav.update(s, 1.0f); // nothing asked for a navmesh: nothing is built
+    CHECK(nav.stats().builds == 0);
+    REQUIRE(nav.ensure_built(s).ok()); // a script or AI query builds it
+    std::vector<math::Vec3> path;
+    bool partial = false;
+    CHECK_FALSE((nav.find_path({-15, 0, 0}, {15, 0, 0}, path, &partial) && !partial));
+    box(s, {10, -0.5f, 0}, {20, 1, 20}, "East"); // a streamed cell loads
+    nav.update(s, 0.3f); // past rebuild_check_interval
+    CHECK(nav.stats().builds == 2);
+    REQUIRE(nav.find_path({-15, 0, 0}, {15, 0, 0}, path, &partial));
+    CHECK_FALSE(partial);
+}

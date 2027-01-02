@@ -141,6 +141,9 @@ struct NavStats {
     std::uint32_t tiles_carved{0};   // of tiles_rebuilt, those cooked from a cached heightfield
     std::uint32_t cached_tiles{0};   // tile heightfields kept for carving
     std::uint64_t cache_bytes{0};    // their memory
+    std::uint32_t tiles_reused{0};   // of tiles_rebuilt, those copied from the tile cache (ADR-2706)
+    std::uint32_t tile_cache_entries{0};
+    std::uint64_t tile_cache_bytes{0};
     double build_ms{0};
     bool building{false};            // a background build is in flight (ensure_built_async)
     std::uint32_t agents{0};
@@ -185,6 +188,11 @@ struct NavigationSettings {
     // Memory for the heightfields of tiles under NavObstacles (ADR-2604); tiles over the budget
     // are rasterised again when an obstacle on them moves.
     std::uint64_t carve_cache_bytes{256ull << 20};
+    // Memory for cooked Detour tiles kept for reuse (ADR-2706): a tile whose content hash (its
+    // geometry, areas, obstacles, links and settings) matches one cooked before is copied from
+    // here instead of cooked again, so streamed cells that come back, and edits that are undone,
+    // cost no Recast work. Least recently used tiles go first; 0 turns the cache off.
+    std::uint64_t tile_cache_bytes{64ull << 20};
 };
 
 class NavigationSystem {
@@ -225,6 +233,14 @@ public:
     bool set_destination(scene::Scene& scene, Entity agent, math::Vec3 destination);
     void stop(scene::Scene& scene, Entity agent);
     [[nodiscard]] AgentState agent_state(Entity agent) const;
+
+    // Streaming worlds (ADR-2706): a fixed XZ extent (usually the union of a .vworld's cell bounds)
+    // that the tile grid covers whatever is loaded, so cells streaming in and out re-cook only the
+    // tiles they touch instead of changing the grid and rebuilding everything. Setting an extent
+    // makes the navmesh tiled; geometry outside it still grows the grid. Applies to every agent
+    // type and takes effect at the next build or change check. nullopt = fit the loaded geometry.
+    void set_streaming_extent(const std::optional<math::Aabb>& extent);
+    [[nodiscard]] const std::optional<math::Aabb>& streaming_extent() const noexcept;
 
     // Agent types (ADR-2699). This system owns the default navmesh (surface with an empty
     // agent_type) and one child system per other agent type named by a NavMeshSurface in the

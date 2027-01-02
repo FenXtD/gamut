@@ -1098,3 +1098,20 @@ TEST_CASE("streaming soak keeps memory bounded over a long run") {
     MESSAGE("soak peaks: " << peak_active << " cells, " << peak_proxies << " proxies, " << peak_entities << " entities; "
                            << st.stats().loads << " loads, " << st.stats().hlod_shows << " proxy shows");
 }
+
+TEST_CASE("world_extent is the union of the cell bounds (ADR-2706)") {
+    WorldDesc w;
+    CHECK_FALSE(world_extent(w).valid());
+    CellDesc a, b;
+    a.bounds.min = {-50, -5, 0}, a.bounds.max = {0, 5, 50};
+    b.bounds.min = {100, -20, -30}, b.bounds.max = {150, 2, 10};
+    w.cells = {a, b};
+    const math::Aabb box = world_extent(w);
+    REQUIRE(box.valid());
+    CHECK(box.min.x == -50);
+    CHECK(box.min.y == -20);
+    CHECK(box.min.z == -30);
+    CHECK(box.max.x == 150);
+    CHECK(box.max.y == 5);
+    CHECK(box.max.z == 50);
+}

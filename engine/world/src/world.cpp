@@ -148,6 +148,13 @@ Value world_to_json(const WorldDesc& w) {
     return v;
 }
 
+math::Aabb world_extent(const WorldDesc& world) noexcept {
+    math::Aabb box;
+    for (const CellDesc& c : world.cells)
+        if (c.bounds.valid()) box.expand(c.bounds.min), box.expand(c.bounds.max);
+    return box;
+}
+
 Result<WorldDesc> load_world_file(const fs::Path& path) {
     auto text = fs::read_text(path);
     if (!text) return std::move(text).error();
