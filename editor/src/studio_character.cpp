@@ -19,6 +19,8 @@
 #include "gamut/assets/database.hpp"
 #include "gamut/core/fs.hpp"
 #include "gamut/gameplay/gameplay.hpp"
+#include "gamut/groom/mimic.hpp"
+#include "gamut/core/json.hpp"
 #include "gamut/project/characters.hpp"
 #include "gamut/runtime/scene_view.hpp"
 #include "gamut/ui/ui.hpp"
@@ -72,6 +74,9 @@ struct CreatorState {
     anatomy::mimic::HeritageMix heritage; // the Heritage card's mix, sex and person seed (ADR-0792)
     bool preview_textures{false}; // bake small maps for the preview (about 0.2 s per change)
     bool lods{false};             // save with baked LODs (MSFT_lod)
+    // ADR-2629: save the scalp hair as a simulated strand groom (assets/hair/<name>.vgroom) on a bald
+    // model instead of as cards in the model; Save & Place puts a Groom drawing it on the character.
+    bool strand_hair{false};
     // What the MIMIC preview body was built from; hair and maps only follow on release.
     std::optional<anatomy::mimic::Design> mimic_for;
     std::optional<anatomy::mimic::Look> mimic_look_for;
@@ -951,9 +956,17 @@ bool mimic_controls(CreatorState& s) {
                     committed |= float_row(label.c_str(), l.hair.*c.field, c.min, c.max, c.neutral);
                 }
                 if (edited && ImGui::Button("Reset groom")) l.hair = {}, committed = true;
+                // ADR-2629: the same hairstyle as cards in the model, or as strands the Hair panel edits.
+                static constexpr const char* kAs[] = {"Cards", "Strands"};
+                int as = s.strand_hair ? 1 : 0;
+                if (kit::segmented("##hair_as", &as, kAs, 2)) s.strand_hair = as == 1;
+                kit::tooltip("Cards: hair cards in the saved model, cheapest. Strands: simulated strand hair saved as "
+                             "assets/hair/<name>.vgroom; Save & Place gives the character a Groom that draws it, edited in the Hair panel");
             }
             kit::end_props();
-            ImGui::TextDisabled("Hair cards grow on this body's scalp; they follow on release.");
+            ImGui::TextDisabled(s.strand_hair && l.hair_style != mimic::HairStyle::None
+                                    ? "The preview shows cards; saving grows the hairstyle as strands on a bald model."
+                                    : "Hair cards grow on this body's scalp; they follow on release.");
         }
     }
     // Facial hair (ADR-0638): style and the BeardShape controls.
@@ -1519,7 +1532,25 @@ void Editor::draw_character_creator() {
         const fs::Path dir = db_->assets_dir() / "characters";
         std::error_code ec;
         std::filesystem::create_directories(dir, ec);
-        anatomy::Body body = is_mimic ? mimic::generate(s.design, s.look, true) : anatomy::generate(p);
+        // ADR-2629: strand hair saves a bald model and the hairstyle as a groom file grown on it.
+        const bool strands = is_mimic && s.strand_hair && s.look.hair_style != mimic::HairStyle::None;
+        std::string groom_path;
+        if (strands) {
+            auto grown = groom::mimic_look_groom(s.design, s.look, safe_name(s.name));
+            if (!grown) {
+                notify("Strand hair: " + grown.error().message, true);
+                return;
+            }
+            groom_path = "hair/" + safe_name(s.name) + ".vgroom";
+            std::filesystem::create_directories(db_->assets_dir() / "hair", ec);
+            if (auto st = fs::write_text_atomic(db_->assets_dir() / groom_path, json::stringify(groom::to_json(grown.value().groom))); !st.ok()) {
+                notify("Strand hair: " + st.error().message, true);
+                return;
+            }
+        }
+        mimic::Look saved_look = s.look;
+        if (strands) saved_look.hair_style = mimic::HairStyle::None;
+        anatomy::Body body = is_mimic ? mimic::generate(s.design, saved_look, true) : anatomy::generate(p);
         if (is_mimic && s.lods) {
             // Keep the near levels within their error in every expression, as `gamut body --lods` does
             // (ADR-0745, ADR-1369).
@@ -1565,10 +1596,13 @@ void Editor::draw_character_creator() {
         }
         if (place) {
             const Entity e = instantiate_asset(id);
+            if (!e.is_null() && strands && attach_groom_file(e, groom_path).is_null())
+                notify("Placed the character, but it has no skinned mesh for the strand hair", true);
             if (!e.is_null()) select(e);
         }
         if (!(s.auto_update && !place))
-            notify(std::format("Saved {}.glb ({:.1f} cm){}", base, body.height_m * 100.0f, place ? " and placed it in the scene" : ""));
+            notify(std::format("Saved {}.glb ({:.1f} cm){}{}", base, body.height_m * 100.0f, strands ? std::format(" with strand hair {}", groom_path) : std::string{},
+                               place ? " and placed it in the scene" : ""));
     };
     ImGui::BeginDisabled(!can_save);
     if (kit::icon_text_button("Save & Place", kit::Icon::Plus, true)) save(true);

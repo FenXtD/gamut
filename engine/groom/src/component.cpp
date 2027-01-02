@@ -22,76 +22,145 @@ void register_components() {
     static std::once_flag once;
     std::call_once(once, [] {
         using G = GroomComponent;
+        // ADR-2628: labels, ranges, tooltips and sections are the Hair panel's, so the Inspector
+        // and the panel show one control per setting with the same name, limits and help; the
+        // panel reads them from here (hair_field()).
         scene::Schema<G>("Groom", "Character")
-            .field(&G::enabled, "enabled")
+            .field(&G::enabled, "enabled", {.label = "Show hair"})
             .enumeration(&G::surface, "surface", {"head", "mesh"},
-                         {.tooltip = "head: a procedural head at this entity; mesh: this entity's skinned mesh, following its skin"})
+                         {.label = "Grows on",
+                          .tooltip = "Procedural head: a head at this entity. Character mesh: this entity's skinned mesh around the "
+                                     "bind joint, following its skin",
+                          .section = "Surface"})
             .field(&G::regions, "regions",
-                   {.tooltip = "Comma-separated: scalp, eyebrows, eyelashes, moustache, beard, sideburns, body"})
+                   {.label = "Regions", .tooltip = "Comma-separated: scalp, eyebrows, eyelashes, moustache, beard, sideburns, body",
+                    .section = "Surface"})
             .field(&G::asset, "asset",
-                   {.tooltip = "Authored groom (.vgroom) drawn instead of the regions, bound to this surface by its roots; "
+                   {.label = "Groom file",
+                    .tooltip = "Authored groom (.vgroom) drawn instead of the regions, bound to this surface by its roots; "
                                "empty grows the regions",
-                    .hint = "groom"})
+                    .hint = "groom", .section = "Surface"})
             .field(&G::source_head, "source_head",
-                   {.tooltip = "Surface mesh: the model the groom asset was authored on; the groom is fitted from its head "
+                   {.label = "Authored on",
+                    .tooltip = "Character mesh: the model the groom file was authored on; the groom is fitted from its head "
                                "onto this one. Empty binds by the roots alone",
-                    .hint = "model"})
-            .field(&G::source_head_mesh, "source_head_mesh", {.min = 0, .max = 1024, .tooltip = "Mesh index in source_head"})
+                    .hint = "model", .advanced = true, .section = "Surface"})
+            .field(&G::source_head_mesh, "source_head_mesh",
+                   {.min = 0, .max = 1024, .label = "Authored mesh", .tooltip = "Mesh index in the authored-on model", .advanced = true,
+                    .section = "Surface"})
             .field(&G::landmarks, "landmarks",
-                   {.tooltip = "Landmark pairs (JSON in assets/: {\"source\": [[x,y,z]...], \"target\": [...]}) for a source "
-                               "head of another topology"})
-            .field(&G::seed, "seed", {.tooltip = "Changes the random growth"})
-            .field(&G::head_radius, "head_radius", {.min = 0.02f, .max = 1, .speed = 0.001f, .tooltip = "Metres"})
-            .field(&G::bind_joint, "bind_joint", {.tooltip = "Surface mesh: grow on triangles skinned to this joint and its children"})
+                   {.label = "Landmarks",
+                    .tooltip = "Landmark pairs (JSON in assets/: {\"source\": [[x,y,z]...], \"target\": [...]}) for an authored-on "
+                               "head of another topology",
+                    .advanced = true, .section = "Surface"})
+            .field(&G::head_radius, "head_radius",
+                   {.min = 0.02f, .max = 1, .speed = 0.001f, .label = "Head size", .tooltip = "Procedural head radius, metres",
+                    .section = "Surface"})
+            .field(&G::bind_joint, "bind_joint",
+                   {.label = "Bind joint", .tooltip = "Character mesh: hair grows on triangles skinned to this joint and its children",
+                    .section = "Surface"})
             .field(&G::bind_weight, "bind_weight",
-                   {.min = 0.05f, .max = 1, .speed = 0.01f, .tooltip = "Surface mesh: least skin weight on the joint"})
-            .field(&G::face_forward, "face_forward", {.speed = 0.01f, .tooltip = "Surface mesh: the way the face looks, mesh space"})
-            .field(&G::length_scale, "length_scale", {.min = 0.05f, .max = 10, .speed = 0.01f})
-            .field(&G::density_scale, "density_scale", {.min = 0.01f, .max = 4, .speed = 0.01f})
-            .field(&G::width_scale, "width_scale", {.min = 0.1f, .max = 10, .speed = 0.01f})
-            .field(&G::root_color, "root_color", {.tooltip = "Linear colour; alpha 0 keeps the region presets"})
-            .field(&G::tip_color, "tip_color", {.tooltip = "Linear colour; alpha 0 keeps the region presets"})
-            .field(&G::curl, "curl", {.min = 0, .max = 50, .speed = 0.1f, .tooltip = "Curl radius, millimetres"})
-            .field(&G::simulate, "simulate")
+                   {.min = 0.05f, .max = 1, .speed = 0.01f, .label = "Bind weight",
+                    .tooltip = "Character mesh: least skin weight on the bind joint", .advanced = true, .section = "Surface"})
+            .field(&G::face_forward, "face_forward",
+                   {.speed = 0.01f, .label = "Face forward", .tooltip = "Character mesh: the way the face looks, mesh space",
+                    .advanced = true, .section = "Surface"})
+            .field(&G::seed, "seed", {.label = "Variation", .tooltip = "Changes the random growth", .section = "Shape"})
+            .field(&G::length_scale, "length_scale",
+                   {.min = 0.05f, .max = 10, .speed = 0.01f, .label = "Length", .tooltip = "Multiplies every region's natural length",
+                    .section = "Shape"})
+            .field(&G::density_scale, "density_scale",
+                   {.min = 0.01f, .max = 4, .speed = 0.01f, .label = "Density",
+                    .tooltip = "Multiplies the strands per square centimetre; the biggest cost", .section = "Shape"})
+            .field(&G::width_scale, "width_scale",
+                   {.min = 0.1f, .max = 10, .speed = 0.01f, .label = "Thickness", .tooltip = "Multiplies the strand widths",
+                    .section = "Shape"})
+            .field(&G::curl, "curl",
+                   {.min = 0, .max = 50, .speed = 0.1f, .label = "Curl", .tooltip = "Curl radius, millimetres. Brows and lashes stay straight",
+                    .section = "Shape"})
+            .field(&G::root_color, "root_color",
+                   {.label = "Roots", .tooltip = "Linear colour at the roots; alpha 0 keeps each region's natural colour", .section = "Colour"})
+            .field(&G::tip_color, "tip_color",
+                   {.label = "Tips", .tooltip = "Linear colour at the tips; alpha 0 keeps each region's natural colour", .section = "Colour"})
+            .field(&G::simulate, "simulate", {.label = "Simulate", .tooltip = "Moves with the head, gravity and wind", .section = "Motion"})
             .enumeration(&G::solver, "solver", {"guides", "rods"},
-                         {.tooltip = "guides: fast follow-the-leader solver; rods: Cosserat rods in physical units (hair keratin, real "
-                                     "thickness), slower, for close-ups"})
-            .field(&G::stiffness, "stiffness", {.min = 0, .max = 4, .speed = 0.01f})
-            .field(&G::wind, "wind", {.speed = 0.01f, .tooltip = "World-space wind, m/s"})
+                         {.label = "Solver",
+                          .tooltip = "Guides: fast follow-the-leader solver. Rods: Cosserat rods in physical units (hair keratin, real "
+                                     "thickness), slower, for close-ups",
+                          .advanced = true, .section = "Motion"})
+            .field(&G::stiffness, "stiffness", {.min = 0, .max = 4, .speed = 0.01f, .label = "Stiffness", .section = "Motion"})
+            .field(&G::gravity, "gravity", {.min = 0, .max = 4, .speed = 0.01f, .label = "Gravity", .section = "Motion"})
+            .field(&G::wind, "wind", {.speed = 0.01f, .label = "Wind", .tooltip = "World-space wind, metres per second", .section = "Motion"})
             .field(&G::scene_wind, "scene_wind",
-                   {.min = 0, .max = 4, .speed = 0.01f, .tooltip = "How much the scene wind, its gusts and wind zones move this hair (0 = only Wind)"})
+                   {.min = 0, .max = 4, .speed = 0.01f, .label = "Scene wind",
+                    .tooltip = "How much the scene wind, its gusts and wind zones move this hair (0 = only Wind)", .section = "Motion"})
             .field(&G::wind_eddy, "wind_eddy",
-                   {.min = 0, .max = 1, .speed = 0.01f, .tooltip = "Eddies carried by the wind, as a fraction of its speed (0 = uniform wind)"})
+                   {.min = 0, .max = 1, .speed = 0.01f, .label = "Eddies",
+                    .tooltip = "Swirls carried along by the wind, so gusts ripple through the hair (0 = uniform wind)", .section = "Motion"})
             .field(&G::volume, "volume",
-                   {.min = 0, .max = 1, .speed = 0.01f, .tooltip = "How strongly hair pressed together pushes back to its rest volume (0 = off)"})
-            .field(&G::gravity, "gravity", {.min = 0, .max = 4, .speed = 0.01f})
-            .field(&G::quality, "quality",
-                   {.min = 0.1f, .max = 4, .speed = 0.01f, .tooltip = "LOD bias: higher keeps full detail further away"})
+                   {.min = 0, .max = 1, .speed = 0.01f, .label = "Volume",
+                    .tooltip = "Hair pressed together pushes back out, so it keeps its body against the head and in wind (0 = off)",
+                    .section = "Motion"})
             .field(&G::sim_pixels, "sim_pixels",
-                   {.min = 0, .max = 400, .speed = 0.5f, .tooltip = "Hair stops simulating below this head height on screen (px); 0 = always"})
+                   {.min = 0, .max = 400, .speed = 0.5f, .label = "Still below",
+                    .tooltip = "Hair stops moving when the head is shorter than this on screen (0 = always moves); below 100 px it "
+                               "simulates at half the substeps",
+                    .advanced = true, .section = "Motion"})
             .enumeration(&G::rig, "rig", {"none", "auto", "skeleton", "file"},
-                         {.tooltip = "Art-directed animation: none; auto: joint chains through the guides, posed by sway and bend; "
-                                     "skeleton: the skin joints named rig_bones... drive the scalp; file: the rig and keyed clips "
-                                     "stored in the groom asset"})
-            .field(&G::rig_clip, "rig_clip", {.tooltip = "File rig: the clip to play (empty: the first)"})
-            .field(&G::play_cache, "play_cache", {.tooltip = "Play the groom asset's baked guide animation (an animated Alembic groom)"})
-            .field(&G::cache_speed, "cache_speed", {.min = -4, .max = 4, .speed = 0.01f, .tooltip = "Guide cache playback rate (1 = as baked)"})
-            .field(&G::cache_pin, "cache_pin",
-                   {.min = 0, .max = 1, .speed = 0.01f, .tooltip = "How closely hair follows the guide cache (1 = exactly, lower adds simulation)"})
-            .field(&G::rig_chains, "rig_chains", {.min = 1, .max = 64, .tooltip = "Auto rig: joint chains"})
-            .field(&G::rig_joints, "rig_joints", {.min = 2, .max = 16, .tooltip = "Auto rig: joints per chain"})
-            .field(&G::rig_bones, "rig_bones", {.tooltip = "Skeleton rig: skin joints whose names start with this drive the hair"})
+                         {.label = "Hair rig",
+                          .tooltip = "None. Automatic chains: joint chains through the hair, swayed and bent here or from scripts. "
+                                     "Character skeleton: the mesh's hair joints, keyed in your animation tool, drive the scalp. From the "
+                                     "groom file: the joints and keyed clips saved in the groom file play",
+                          .section = "Animation"})
+            .field(&G::rig_clip, "rig_clip",
+                   {.label = "Clip", .tooltip = "From the groom file: the keyed clip to play; empty plays the first", .section = "Animation"})
+            .field(&G::rig_chains, "rig_chains",
+                   {.min = 1, .max = 64, .label = "Chains", .tooltip = "Automatic chains: joint chains", .advanced = true, .section = "Animation"})
+            .field(&G::rig_joints, "rig_joints",
+                   {.min = 2, .max = 16, .label = "Joints per chain", .tooltip = "Automatic chains: joints per chain", .advanced = true,
+                    .section = "Animation"})
+            .field(&G::rig_bones, "rig_bones",
+                   {.label = "Hair joints", .tooltip = "Character skeleton: skin joints whose names start with this drive the hair",
+                    .section = "Animation"})
             .field(&G::animation_root, "animation_root",
-                   {.min = 0, .max = 1, .speed = 0.01f, .tooltip = "How exactly the roots follow the animation (1 = exactly)"})
+                   {.min = 0, .max = 1, .speed = 0.01f, .label = "Roots follow",
+                    .tooltip = "How exactly the roots follow the animation (1 = exactly)", .section = "Animation"})
             .field(&G::animation_tip, "animation_tip",
-                   {.min = 0, .max = 1, .speed = 0.01f, .tooltip = "How exactly the tips follow the animation (0 = they swing freely)"})
-            .field(&G::rig_sway, "rig_sway", {.min = -3, .max = 3, .speed = 0.01f, .tooltip = "Auto rig: swing at the tips, radians"})
-            .field(&G::rig_sway_rate, "rig_sway_rate", {.min = 0, .max = 10, .speed = 0.01f, .tooltip = "Auto rig: swings per second"})
+                   {.min = 0, .max = 1, .speed = 0.01f, .label = "Tips follow",
+                    .tooltip = "How exactly the tips follow the animation (0 = the simulation swings them freely)", .section = "Animation"})
+            .field(&G::rig_sway, "rig_sway",
+                   {.min = -3, .max = 3, .speed = 0.01f, .label = "Sway",
+                    .tooltip = "Automatic chains: how far the tips swing, radians; neighbouring chains swing out of step",
+                    .section = "Animation"})
+            .field(&G::rig_sway_rate, "rig_sway_rate",
+                   {.min = 0, .max = 10, .speed = 0.01f, .label = "Sway rate", .tooltip = "Automatic chains: swings per second",
+                    .section = "Animation"})
             .field(&G::rig_bend, "rig_bend",
-                   {.speed = 0.01f, .tooltip = "Auto rig: bend every chain about this axis (groom space) by its length in radians"})
-            .field(&G::roughness, "roughness", {.min = 0.05f, .max = 1, .speed = 0.01f})
-            .field(&G::shift, "shift", {.min = -0.3f, .max = 0.3f, .speed = 0.005f, .tooltip = "Highlight tilt"})
-            .field(&G::scatter, "scatter", {.min = 0, .max = 1, .speed = 0.01f, .tooltip = "Light let through"})
+                   {.speed = 0.01f, .label = "Bend",
+                    .tooltip = "Automatic chains: bend every chain about this axis (groom space); its length is the angle at the tips, "
+                               "radians",
+                    .section = "Animation"})
+            .field(&G::play_cache, "play_cache",
+                   {.label = "Play guide cache", .tooltip = "Play the groom file's baked guide animation (an animated Alembic groom)",
+                    .section = "Guide cache"})
+            .field(&G::cache_speed, "cache_speed",
+                   {.min = -4, .max = 4, .speed = 0.01f, .label = "Cache speed", .tooltip = "Guide cache playback rate (1 = as baked)",
+                    .section = "Guide cache"})
+            .field(&G::cache_pin, "cache_pin",
+                   {.min = 0, .max = 1, .speed = 0.01f, .label = "Cache pin",
+                    .tooltip = "How closely hair follows the guide cache (1 = exactly, lower adds simulation)", .section = "Guide cache"})
+            .field(&G::roughness, "roughness",
+                   {.min = 0.05f, .max = 1, .speed = 0.01f, .label = "Roughness", .tooltip = "Width of the highlights", .section = "Shading"})
+            .field(&G::shift, "shift",
+                   {.min = -0.3f, .max = 0.3f, .speed = 0.005f, .label = "Highlight shift",
+                    .tooltip = "Cuticle tilt: moves the highlights toward the roots or the tips", .section = "Shading"})
+            .field(&G::scatter, "scatter",
+                   {.min = 0, .max = 1, .speed = 0.01f, .label = "Light through",
+                    .tooltip = "How much light passes through the hair (backlit glow)", .section = "Shading"})
+            .field(&G::quality, "quality",
+                   {.min = 0.1f, .max = 4, .speed = 0.01f, .label = "Detail distance",
+                    .tooltip = "Full detail is kept while the head is 600 pixels tall times this; strands thin out below that",
+                    .section = "Shading"})
             .commit();
     });
 }

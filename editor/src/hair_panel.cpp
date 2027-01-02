@@ -6,6 +6,7 @@
 // head.
 #include "gamut/editor/editor.hpp"
 #include "widgets.hpp"
+#include "gamut/animation/animation.hpp"
 #include "gamut/core/fs.hpp"
 #include "gamut/core/json.hpp"
 #include "gamut/groom/alembic.hpp"
@@ -48,6 +49,56 @@ constexpr HairColor kColors[] = {
     {"Platinum", {0.700f, 0.650f, 0.550f, 1}, {0.820f, 0.780f, 0.700f, 1}},
     {"Grey", {0.250f, 0.250f, 0.250f, 1}, {0.400f, 0.400f, 0.400f, 1}},
 };
+
+
+// ADR-2628: one source for every hair setting's label, limits and help: the Groom schema, which
+// the Inspector draws too. The panel keeps its own units (cm, mm) and slider feel on top.
+const FieldInfo* hair_field(std::string_view name) {
+    static const ComponentSchema* schema = find_schema("Groom");
+    if (!schema) schema = find_schema("Groom");
+    return schema ? schema->field(name) : nullptr;
+}
+
+const char* hair_label(std::string_view name) {
+    const FieldInfo* f = hair_field(name);
+    return f && !f->label.empty() ? f->label.c_str() : "?";
+}
+
+void hair_tooltip(std::string_view name) {
+    if (const FieldInfo* f = hair_field(name); f && !f->tooltip.empty()) kit::tooltip(f->tooltip.c_str());
+}
+
+// A slider over the schema range, shown times `scale` (metres as cm...), with the schema's label
+// and tooltip. Writes back unscaled.
+bool hair_slider(std::string_view name, float& value, const char* format, float scale = 1.0f, ImGuiSliderFlags flags = 0) {
+    const FieldInfo* f = hair_field(name);
+    const float lo = f && f->bounded() ? f->min : 0.0f, hi = f && f->bounded() ? f->max : 1.0f;
+    float shown = value * scale;
+    const std::string id = std::string(hair_label(name)) + "##" + std::string(name);
+    const bool ch = ImGui::SliderFloat(kit::prop(id.c_str()), &shown, lo * scale, hi * scale, format, flags);
+    if (ch) value = std::clamp(shown / scale, lo, hi);
+    hair_tooltip(name);
+    return ch;
+}
+
+bool hair_slider_int(std::string_view name, std::uint32_t& value) {
+    const FieldInfo* f = hair_field(name);
+    const int lo = f && f->bounded() ? static_cast<int>(f->min) : 0, hi = f && f->bounded() ? static_cast<int>(f->max) : 100;
+    int v = static_cast<int>(value);
+    const std::string id = std::string(hair_label(name)) + "##" + std::string(name);
+    const bool ch = ImGui::SliderInt(kit::prop(id.c_str()), &v, lo, hi);
+    if (ch) value = static_cast<std::uint32_t>(std::clamp(v, lo, hi));
+    hair_tooltip(name);
+    return ch;
+}
+
+bool hair_drag3(std::string_view name, math::Vec3& v, float speed_fallback, float lo, float hi) {
+    const FieldInfo* f = hair_field(name);
+    const std::string id = std::string(hair_label(name)) + "##" + std::string(name);
+    const bool ch = ImGui::DragFloat3(kit::prop(id.c_str()), &v.x, f && f->speed > 0 ? f->speed : speed_fallback, lo, hi, "%.2f");
+    hair_tooltip(name);
+    return ch;
+}
 
 std::string lower(std::string_view v) {
     std::string out(v);
@@ -207,6 +258,35 @@ bool Editor::set_hair(Entity e, const groom::GroomComponent& hair, std::string l
     *g = hair;
     record_edit(std::move(label), std::move(before));
     return true;
+}
+
+Entity Editor::attach_groom_file(Entity root, const std::string& asset) {
+    Scene& s = active_scene();
+    auto& w = s.world();
+    if (!w.alive(root) || asset.empty()) return {};
+    Entity mesh{};
+    std::deque<Entity> queue{root};
+    while (!queue.empty() && mesh.is_null()) {
+        const Entity cur = queue.front();
+        queue.pop_front();
+        if (w.get<animation::SkinnedMeshComponent>(cur) && w.get<MeshRendererComponent>(cur)) mesh = cur;
+        for (const Entity c : s.children(cur)) queue.push_back(c);
+    }
+    if (mesh.is_null()) return {};
+    groom::register_components();
+    auto before = capture(s, {s.uuid(mesh)});
+    groom::GroomComponent g = w.get<groom::GroomComponent>(mesh) ? *w.get<groom::GroomComponent>(mesh) : groom::GroomComponent{};
+    g.surface = groom::GroomSurface::Mesh;
+    g.asset = asset;
+    g.regions = "scalp";
+    g.density_scale = 1.0f, g.width_scale = 1.0f; // the file holds the grown density
+    if (w.get<groom::GroomComponent>(mesh))
+        *w.get<groom::GroomComponent>(mesh) = g;
+    else
+        w.add<groom::GroomComponent>(mesh) = g;
+    record_edit("Add Strand Hair", std::move(before));
+    hair_cache_.valid = false;
+    return mesh;
 }
 
 Result<std::string> Editor::save_hair_groom(Entity e, std::string path) {
@@ -665,7 +745,7 @@ void Editor::draw_hair_panel() {
     };
 
     bool on = c.enabled;
-    if (kit::toggle("Show hair", &on)) {
+    if (kit::toggle(hair_label("enabled"), &on)) {
         c.enabled = on;
         (void)set_hair(e, c, on ? "Hair On" : "Hair Off");
     }
@@ -690,7 +770,7 @@ void Editor::draw_hair_panel() {
             (void)set_hair(e, c, "Hair: Grow From Regions");
         }
         // ADR-2313: sculpt the file's guides in the viewport.
-        ImGui::Checkbox("Brush in viewport", &hair_brush_tool_);
+        (void)kit::toggle("Brush in viewport", &hair_brush_tool_);
         if (hair_brush_tool_) {
             static constexpr groom::BrushOp kOps[] = {groom::BrushOp::Comb,   groom::BrushOp::Cut,   groom::BrushOp::Length,
                                                       groom::BrushOp::Lift,   groom::BrushOp::Smooth, groom::BrushOp::Puff,
@@ -782,11 +862,13 @@ void Editor::draw_hair_panel() {
     float root[3] = {c.root_color.r, c.root_color.g, c.root_color.b};
     float tip[3] = {c.tip_color.r, c.tip_color.g, c.tip_color.b};
     const ImGuiColorEditFlags cf = ImGuiColorEditFlags_Float | ImGuiColorEditFlags_NoInputs;
-    bool ch = ImGui::ColorEdit3(kit::prop("Roots"), root, cf);
+    bool ch = ImGui::ColorEdit3(kit::prop(hair_label("root_color")), root, cf);
     if (ch) c.root_color = {root[0], root[1], root[2], 1};
+    hair_tooltip("root_color");
     track(ch, "Hair Root Colour");
-    ch = ImGui::ColorEdit3(kit::prop("Tips"), tip, cf);
+    ch = ImGui::ColorEdit3(kit::prop(hair_label("tip_color")), tip, cf);
     if (ch) c.tip_color = {tip[0], tip[1], tip[2], 1};
+    hair_tooltip("tip_color");
     track(ch, "Hair Tip Colour");
     kit::end_props();
     if (preset)
@@ -799,41 +881,35 @@ void Editor::draw_hair_panel() {
 
     kit::section_label("Shape");
     kit::begin_props();
-    track(ImGui::SliderFloat(kit::prop("Length"), &c.length_scale, 0.05f, 6.0f, "%.2fx", ImGuiSliderFlags_Logarithmic), "Hair Length");
-    kit::tooltip("Multiplies every region's natural length");
-    track(ImGui::SliderFloat(kit::prop("Density"), &c.density_scale, 0.05f, 3.0f, "%.2fx", ImGuiSliderFlags_Logarithmic),
-          "Hair Density");
-    kit::tooltip("Strands per square centimetre; the biggest cost");
-    track(ImGui::SliderFloat(kit::prop("Thickness"), &c.width_scale, 0.2f, 5.0f, "%.2fx", ImGuiSliderFlags_Logarithmic),
-          "Hair Thickness");
-    track(ImGui::SliderFloat(kit::prop("Curl"), &c.curl, 0.0f, 20.0f, c.curl > 0 ? "%.1f mm" : "straight"), "Hair Curl");
-    kit::tooltip("Curl radius. Brows and lashes stay straight.");
+    track(hair_slider("length_scale", c.length_scale, "%.2fx", 1.0f, ImGuiSliderFlags_Logarithmic), "Hair Length");
+    track(hair_slider("density_scale", c.density_scale, "%.2fx", 1.0f, ImGuiSliderFlags_Logarithmic), "Hair Density");
+    track(hair_slider("width_scale", c.width_scale, "%.2fx", 1.0f, ImGuiSliderFlags_Logarithmic), "Hair Thickness");
+    track(hair_slider("curl", c.curl, c.curl > 0 ? "%.1f mm" : "straight"), "Hair Curl");
     int surface = c.surface == groom::GroomSurface::Mesh ? 1 : 0;
-    ch = ImGui::Combo(kit::prop("Grows on"), &surface, "Procedural head\0Character mesh\0");
+    ch = ImGui::Combo(kit::prop(hair_label("surface")), &surface, "Procedural head\0Character mesh\0");
     if (ch) {
         c.surface = surface == 1 ? groom::GroomSurface::Mesh : groom::GroomSurface::Head;
         (void)set_hair(e, c, "Hair Surface");
     }
-    kit::tooltip("Character mesh: grow on this entity's skinned mesh around the bind joint, and follow its skin");
+    hair_tooltip("surface");
     if (c.surface == groom::GroomSurface::Mesh) {
         char joint[64]{};
         c.bind_joint.copy(joint, sizeof(joint) - 1);
-        ch = ImGui::InputText(kit::prop("Bind joint"), joint, sizeof(joint), ImGuiInputTextFlags_EnterReturnsTrue);
+        ch = ImGui::InputText(kit::prop(hair_label("bind_joint")), joint, sizeof(joint), ImGuiInputTextFlags_EnterReturnsTrue);
         if (ch) {
             c.bind_joint = joint;
             (void)set_hair(e, c, "Hair Bind Joint");
         }
-        kit::tooltip("Hair grows on triangles skinned to this joint and its children");
-        track(ImGui::SliderFloat(kit::prop("Bind weight"), &c.bind_weight, 0.05f, 1.0f, "%.2f"), "Hair Bind Weight");
+        hair_tooltip("bind_joint");
+        track(hair_slider("bind_weight", c.bind_weight, "%.2f"), "Hair Bind Weight");
+        if (experience_ == Experience::Expert) track(hair_drag3("face_forward", c.face_forward, 0.01f, -1.0f, 1.0f), "Hair Face Forward");
     } else {
-        float head_cm = c.head_radius * 100.0f;
-        ch = ImGui::SliderFloat(kit::prop("Head size"), &head_cm, 2.0f, 40.0f, "%.1f cm radius");
-        if (ch) c.head_radius = head_cm / 100.0f;
-        track(ch, "Hair Head Size");
+        track(hair_slider("head_radius", c.head_radius, "%.1f cm radius", 100.0f, ImGuiSliderFlags_Logarithmic), "Hair Head Size");
     }
     int seed = static_cast<int>(c.seed);
-    ch = ImGui::InputInt(kit::prop("Variation"), &seed);
+    ch = ImGui::InputInt(kit::prop(hair_label("seed")), &seed);
     if (ch) c.seed = static_cast<std::uint32_t>(std::max(seed, 0));
+    hair_tooltip("seed");
     track(ch, "Hair Variation");
     kit::end_props();
 
@@ -845,18 +921,20 @@ void Editor::draw_hair_panel() {
     }
     kit::begin_props();
     ImGui::BeginDisabled(!c.simulate);
-    track(ImGui::SliderFloat(kit::prop("Stiffness"), &c.stiffness, 0.0f, 4.0f, "%.2f"), "Hair Stiffness");
-    track(ImGui::SliderFloat(kit::prop("Gravity"), &c.gravity, 0.0f, 3.0f, "%.2fx"), "Hair Gravity");
-    track(ImGui::DragFloat3(kit::prop("Wind"), &c.wind.x, 0.02f, -20.0f, 20.0f, "%.2f"), "Hair Wind");
-    kit::tooltip("World-space wind in metres per second");
-    track(ImGui::SliderFloat(kit::prop("Eddies"), &c.wind_eddy, 0.0f, 1.0f, "%.2f"), "Hair Wind Eddies");
-    kit::tooltip("Swirls carried along by the wind, so gusts ripple through the hair (0 = uniform wind)");
-    track(ImGui::SliderFloat(kit::prop("Volume"), &c.volume, 0.0f, 1.0f, "%.2f"), "Hair Volume");
-    kit::tooltip("Hair pressed together pushes back out, so it keeps its body against the head and in wind (0 = off)");
+    track(hair_slider("stiffness", c.stiffness, "%.2f"), "Hair Stiffness");
+    track(hair_slider("gravity", c.gravity, "%.2fx"), "Hair Gravity");
+    track(hair_drag3("wind", c.wind, 0.02f, -20.0f, 20.0f), "Hair Wind");
+    track(hair_slider("scene_wind", c.scene_wind, "%.2fx"), "Hair Scene Wind");
+    track(hair_slider("wind_eddy", c.wind_eddy, "%.2f"), "Hair Wind Eddies");
+    track(hair_slider("volume", c.volume, "%.2f"), "Hair Volume");
     if (experience_ != Experience::Guided) {
-        track(ImGui::SliderFloat(kit::prop("Still below"), &c.sim_pixels, 0.0f, 200.0f, "%.0f px"), "Hair Still Below");
-        kit::tooltip("Hair stops moving when the head is shorter than this on screen (0 = always moves); below 100 px it "
-                     "simulates at half the substeps");
+        track(hair_slider("sim_pixels", c.sim_pixels, "%.0f px"), "Hair Still Below");
+        int solver = c.solver == groom::Solver::Rods ? 1 : 0;
+        if (ImGui::Combo(kit::prop(hair_label("solver")), &solver, "Guides (fast)\0Cosserat rods (close-ups)\0")) {
+            c.solver = solver == 1 ? groom::Solver::Rods : groom::Solver::Guides;
+            (void)set_hair(e, c, "Hair Solver");
+        }
+        hair_tooltip("solver");
     }
     ImGui::EndDisabled();
     kit::end_props();
@@ -866,65 +944,70 @@ void Editor::draw_hair_panel() {
     kit::begin_props();
     ImGui::BeginDisabled(!c.simulate);
     int rig = static_cast<int>(c.rig);
-    if (ImGui::Combo(kit::prop("Hair rig"), &rig, "None\0Automatic chains\0Character skeleton\0From the groom file\0")) {
+    if (ImGui::Combo(kit::prop(hair_label("rig")), &rig, "None\0Automatic chains\0Character skeleton\0From the groom file\0")) {
         c.rig = static_cast<groom::HairRigSource>(std::clamp(rig, 0, 3));
         (void)set_hair(e, c, "Hair Rig");
     }
-    kit::tooltip("Automatic chains: joint chains through the hair, swayed and bent here or from scripts. Character skeleton: "
-                 "the mesh's hair joints, keyed in your animation tool, drive the scalp. From the groom file: the joints and keyed clips "
-                 "saved in the groom file play");
+    hair_tooltip("rig");
     if (c.rig == groom::HairRigSource::Skeleton) {
         if (c.surface != groom::GroomSurface::Mesh) ImGui::TextColored(tk::kWarning, "Needs the hair to grow on the character mesh");
         char bones[64]{};
         c.rig_bones.copy(bones, sizeof(bones) - 1);
-        if (ImGui::InputText(kit::prop("Hair joints"), bones, sizeof(bones), ImGuiInputTextFlags_EnterReturnsTrue)) {
+        if (ImGui::InputText(kit::prop(hair_label("rig_bones")), bones, sizeof(bones), ImGuiInputTextFlags_EnterReturnsTrue)) {
             c.rig_bones = bones;
             (void)set_hair(e, c, "Hair Rig Joints");
         }
-        kit::tooltip("Skin joints whose names start with this drive the hair");
+        hair_tooltip("rig_bones");
     } else if (c.rig == groom::HairRigSource::File) { // ADR-1931
         if (c.asset.empty()) ImGui::TextColored(tk::kWarning, "Needs a groom file (Groom file, above) with a rig");
         char clip[64]{};
         c.rig_clip.copy(clip, sizeof(clip) - 1);
-        if (ImGui::InputText(kit::prop("Clip"), clip, sizeof(clip), ImGuiInputTextFlags_EnterReturnsTrue)) {
+        if (ImGui::InputText(kit::prop(hair_label("rig_clip")), clip, sizeof(clip), ImGuiInputTextFlags_EnterReturnsTrue)) {
             c.rig_clip = clip;
             (void)set_hair(e, c, "Hair Rig Clip");
         }
-        kit::tooltip("The keyed clip to play from the groom file; empty plays the first");
+        hair_tooltip("rig_clip");
         draw_hair_keying(e, c);
     } else if (c.rig == groom::HairRigSource::Auto) {
         if (experience_ != Experience::Guided) {
-            int chains = static_cast<int>(c.rig_chains), joints = static_cast<int>(c.rig_joints);
-            bool ch2 = ImGui::SliderInt(kit::prop("Chains"), &chains, 1, 64);
-            if (ch2) c.rig_chains = static_cast<std::uint32_t>(chains);
-            track(ch2, "Hair Rig Chains");
-            ch2 = ImGui::SliderInt(kit::prop("Joints per chain"), &joints, 2, 16);
-            if (ch2) c.rig_joints = static_cast<std::uint32_t>(joints);
-            track(ch2, "Hair Rig Joints");
+            track(hair_slider_int("rig_chains", c.rig_chains), "Hair Rig Chains");
+            track(hair_slider_int("rig_joints", c.rig_joints), "Hair Rig Joints");
         }
-        track(ImGui::SliderFloat(kit::prop("Sway"), &c.rig_sway, 0.0f, 1.5f, "%.2f rad"), "Hair Sway");
-        kit::tooltip("How far the tips swing; neighbouring chains swing out of step");
-        track(ImGui::SliderFloat(kit::prop("Sway rate"), &c.rig_sway_rate, 0.0f, 4.0f, "%.2f /s"), "Hair Sway Rate");
-        track(ImGui::DragFloat3(kit::prop("Bend"), &c.rig_bend.x, 0.01f, -3.0f, 3.0f, "%.2f"), "Hair Bend");
-        kit::tooltip("Bend every chain about this axis; its length is the angle at the tips, in radians");
+        track(hair_slider("rig_sway", c.rig_sway, "%.2f rad"), "Hair Sway");
+        track(hair_slider("rig_sway_rate", c.rig_sway_rate, "%.2f /s"), "Hair Sway Rate");
+        track(hair_drag3("rig_bend", c.rig_bend, 0.01f, -3.0f, 3.0f), "Hair Bend");
     }
     if (c.rig != groom::HairRigSource::None) {
-        track(ImGui::SliderFloat(kit::prop("Roots follow"), &c.animation_root, 0.0f, 1.0f, "%.2f"), "Hair Animation Roots");
-        track(ImGui::SliderFloat(kit::prop("Tips follow"), &c.animation_tip, 0.0f, 1.0f, "%.2f"), "Hair Animation Tips");
-        kit::tooltip("1 plays the animation exactly; lower lets the simulation swing the hair around it");
+        track(hair_slider("animation_root", c.animation_root, "%.2f"), "Hair Animation Roots");
+        track(hair_slider("animation_tip", c.animation_tip, "%.2f"), "Hair Animation Tips");
     }
     ImGui::EndDisabled();
     kit::end_props();
 
+    // A groom file with a baked guide animation (an animated Alembic groom, ADR-2312).
+    if (!c.asset.empty()) {
+        kit::section_label("Guide cache");
+        bool play = c.play_cache;
+        if (kit::toggle(hair_label("play_cache"), &play)) {
+            c.play_cache = play;
+            (void)set_hair(e, c, play ? "Hair Guide Cache On" : "Hair Guide Cache Off");
+        }
+        hair_tooltip("play_cache");
+        kit::begin_props();
+        ImGui::BeginDisabled(!c.play_cache);
+        track(hair_slider("cache_speed", c.cache_speed, "%.2fx"), "Hair Cache Speed");
+        track(hair_slider("cache_pin", c.cache_pin, "%.2f"), "Hair Cache Pin");
+        ImGui::EndDisabled();
+        kit::end_props();
+    }
+
     if (experience_ != Experience::Guided) {
         kit::section_label("Shading");
         kit::begin_props();
-        track(ImGui::SliderFloat(kit::prop("Roughness"), &c.roughness, 0.05f, 1.0f, "%.2f"), "Hair Roughness");
-        track(ImGui::SliderFloat(kit::prop("Highlight shift"), &c.shift, -0.3f, 0.3f, "%.3f"), "Hair Highlight Shift");
-        track(ImGui::SliderFloat(kit::prop("Light through"), &c.scatter, 0.0f, 1.0f, "%.2f"), "Hair Scatter");
-        track(ImGui::SliderFloat(kit::prop("Detail distance"), &c.quality, 0.1f, 4.0f, "%.2fx", ImGuiSliderFlags_Logarithmic),
-              "Hair Detail Distance");
-        kit::tooltip("Full detail is kept while the head is 600 pixels tall times this; strands thin out below that");
+        track(hair_slider("roughness", c.roughness, "%.2f"), "Hair Roughness");
+        track(hair_slider("shift", c.shift, "%.3f"), "Hair Highlight Shift");
+        track(hair_slider("scatter", c.scatter, "%.2f"), "Hair Scatter");
+        track(hair_slider("quality", c.quality, "%.2fx", 1.0f, ImGuiSliderFlags_Logarithmic), "Hair Detail Distance");
         kit::end_props();
     }
 

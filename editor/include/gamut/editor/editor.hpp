@@ -2428,6 +2428,10 @@ public:
     // mesh (surface Mesh, ADR-1934) saves the groom the viewport grew on the skinned surface, in
     // mesh space, so it fails until the viewport has drawn that hair.
     Result<std::string> save_hair_groom(scene::Entity e, std::string path);
+    // ADR-2629: puts a Groom drawing `asset` (a .vgroom in the character's mesh space) on the first
+    // skinned mesh under `root`, growing on that mesh; one undo step. Returns the entity, or null
+    // when `root` has no skinned mesh.
+    scene::Entity attach_groom_file(scene::Entity root, const std::string& asset);
     // ADR-1936: converts the Alembic groom `abc` (a file path, or a path inside the project's
     // assets folder) to the .vgroom `path` (relative to assets/, ".vgroom" added; empty uses
     // "hair/<file stem>.vgroom") and points `e`'s Groom at it as one undo step. `scale` turns file

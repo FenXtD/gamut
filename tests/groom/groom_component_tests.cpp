@@ -406,3 +406,29 @@ TEST_CASE("groom component: all seven regions on one head (ADR-2311)") {
     MESSAGE("nearest scalp root to a face root: " << nearest * 1000.0f << " mm");
     CHECK(nearest > 0.005f); // 1.2 mm before ADR-2311
 }
+
+// ADR-2628: the Groom schema is the one description of every hair setting, drawn by both the
+// Inspector and the Hair panel: each field has a human label and a section, and each bounded
+// range holds its default, so neither editor can show a default it would clamp away.
+TEST_CASE("groom component: every setting has the Hair panel's label and section, and a range holding its default (ADR-2628)") {
+    register_components();
+    const auto* schema = scene::find_schema("Groom");
+    REQUIRE(schema);
+    const GroomComponent defaults;
+    const std::vector<std::string> sections{"Surface", "Shape", "Colour", "Motion", "Animation", "Guide cache", "Shading"};
+    std::vector<std::string> labels;
+    for (const scene::FieldInfo& f : schema->fields) {
+        INFO(f.name);
+        CHECK(!f.label.empty());
+        CHECK(f.label != f.name);
+        CHECK(std::find(labels.begin(), labels.end(), f.label) == labels.end()); // no two settings share a name
+        labels.push_back(f.label);
+        if (f.name != "enabled") CHECK(std::find(sections.begin(), sections.end(), f.section) != sections.end());
+        if (f.bounded() && f.kind == scene::FieldKind::Float) {
+            const float v = f.ref<float>(&defaults);
+            CHECK(v >= f.min);
+            CHECK(v <= f.max);
+        }
+    }
+    CHECK(schema->fields.size() >= 44);
+}

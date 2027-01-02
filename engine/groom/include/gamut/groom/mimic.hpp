@@ -36,6 +36,17 @@ struct MimicGroom {
 // Errors when `body` is not a MIMIC body, the style is None or no lock is usable.
 [[nodiscard]] Result<MimicGroom> mimic_groom(const anatomy::Body& body, const anatomy::mimic::HairOptions& hair,
                                              const MimicGroomOptions& options = {});
+// ADR-2629: a MIMIC character's scalp hair as strands, from its design and look in one call, for
+// the Character studio's "Strands" hair. The body is generated without scalp hair (the saved model
+// then carries no scalp cards), the look's hairstyle is grown on it as locks and turned into a
+// scalp layer as mimic_groom does, named after `name`. Errors when the look has no hairstyle.
+struct MimicLookGroom {
+    Groom groom;            // one Region::Scalp layer
+    anatomy::Body body;     // the bald body the groom was grown on (save this model with it)
+    std::size_t locks{0};
+};
+[[nodiscard]] Result<MimicLookGroom> mimic_look_groom(const anatomy::mimic::Design& design, const anatomy::mimic::Look& look,
+                                                      std::string_view name = "hair", const MimicGroomOptions& options = {});
 // The groom style mimic_groom uses for a hairstyle (lengths and segments set by the locks).
 [[nodiscard]] Style mimic_hair_style(const anatomy::mimic::HairOptions& hair, float mm_per_head_mm);
 

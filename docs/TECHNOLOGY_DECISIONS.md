@@ -21090,3 +21090,21 @@ The next-longest jobs were the thread sanitizer at 73 minutes and Linux Release 
 - Evidence (Release, 2 cores): `gamut_anatomy_tests -tc='*hair*,*groom*,*Hair*,*fibre*,*tied*,*parting*'` passes 34 cases and 212 439 assertions, including the 3 new cases in `tests/anatomy/mimic_hair_tie_tests.cpp`. The tie controls leave `Bob` bit-identical. Where the tail leaves the head (z -193..-217 mm behind the eyes), its top is at -3.4 mm (low tie), 22.5 mm (default) and 98.8 mm (high tie). The highest hair point with a high tie is 108.9 mm, as with the default (the spike is gone). Hair vertices beside the face below the nose go from 0 to 531 with `loose 1`. Mean |x| over the front of the top goes from 19.5 mm combed back to 25.2 mm parted. Before/after image: `docs/images/mimic/likeness/tied_hair_before_after.jpg`.
 - Alternatives considered: a new `HighPonytail` style (another fixed preset; the controls cover low, mid and high ties and combine with every other control); random loose-lock selection (it would reshuffle all the other locks' random draws, changing every ponytail); simulated loose strands (left to the strand groom, which already follows the same shape).
 - Consequences and limits: the default `Ponytail` changes shape: its tail stands off the skull and is fuller. Loose locks start at the temple hairline and in profile still cross in front of the cheek a little; they are cards, so at portrait distance they read as ribbons, not fine strands. The hairline stays harder than the reference's. There is no ponytail swing beyond the card skinning.
+
+### ADR-2628: The Groom schema is the one source of the Hair panel's and the Inspector's controls
+
+- Status: Accepted (2027-01-02).
+- Context: the Hair panel drew hand-written sliders whose ranges had drifted from the registered `Groom` schema that the Inspector and scripts use (length 0..6 against 0..10, curl 0..20 against 0..50, gravity, sway and pixel budgets too), and it had no control for the scene wind, the solver, face-forward or the guide cache. The same setting looked and behaved differently in two panels.
+- Decision: every `Groom` field carries its panel label, section (Surface, Shape, Colour, Motion, Animation, Guide cache, Shading), tooltip and an advanced flag in the schema. The Hair panel's sliders (`hair_slider`, `hair_slider_int`, `hair_drag3`) read range, label and tooltip from `find_schema("Groom")`, so the Inspector and the panel show the same words and limits. The panel gains Scene wind, the Solver choice, Face forward (Expert) and a Guide cache section.
+- Evidence: `groom component: every setting has the Hair panel's label and section, and a range holding its default (ADR-2628)`; the editor Hair and Character tests pass.
+- Alternatives considered: drawing the Hair panel entirely with `edit_schema_fields`. The panel's groupings, presets and brush tools need more than a field list, so it reads the schema per control instead.
+- Consequences: a new Groom setting needs a label and section, or the test fails.
+
+### ADR-2629: A MIMIC character's hairstyle can be saved as simulated strand hair
+
+- Status: Accepted (2027-01-02).
+- Context: the Character studio grew its hairstyle only as cards baked into the saved model. `groom::mimic_groom` already turned MIMIC hair locks into a strand groom, but no user path reached it, so characters made in the editor could not get strand hair.
+- Decision: `groom::mimic_look_groom(design, look, name)` grows a look's hairstyle as a scalp groom on the look's bald model. The Hair card has a Cards/Strands choice. With Strands, saving writes `assets/hair/<name>.vgroom`, saves the model bald, and Save & Place gives the placed character's skinned mesh a Groom drawing that file (`Editor::attach_groom_file`, one undo step). The Hair panel then edits it like any groom.
+- Evidence: `groom mimic (ADR-2629): a MIMIC look's hairstyle becomes a scalp strand groom on its bald model` (Bob, more than 1 000 strands over more than 50 locks, no card part, deterministic).
+- Alternatives considered: converting card meshes to strands after the fact (loses the lock spines), or growing strands live from the .gbody in the renderer (couples the renderer to MIMIC).
+- Consequences: the .gbody keeps the hairstyle, so regenerating it outside the studio makes cards again; the studio preview still shows cards.

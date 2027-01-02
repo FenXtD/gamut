@@ -126,4 +126,24 @@ Result<MimicGroom> mimic_groom(const anatomy::Body& body, const anatomy::mimic::
     return out;
 }
 
+Result<MimicLookGroom> mimic_look_groom(const anatomy::mimic::Design& design, const anatomy::mimic::Look& look, std::string_view name,
+                                        const MimicGroomOptions& options) {
+    namespace mimic = anatomy::mimic;
+    if (look.hair_style == mimic::HairStyle::None)
+        return make_error(ErrorCode::InvalidArgument, "the look has no hairstyle to grow as strands");
+    mimic::Look bald = look;
+    bald.hair_style = mimic::HairStyle::None;
+    MimicLookGroom out;
+    out.body = mimic::generate(design, bald, false);
+    const mimic::HairOptions hair = mimic::look_hair_options(out.body, look);
+    MimicGroomOptions o = options;
+    if (o.seed == MimicGroomOptions{}.seed) o.seed = look.hair_seed;
+    auto grown = mimic_groom(out.body, hair, o);
+    if (!grown) return grown.error();
+    out.groom = std::move(grown.value().groom);
+    out.groom.name = name.empty() ? std::string("hair") : std::string(name);
+    out.locks = grown.value().locks;
+    return out;
+}
+
 } // namespace gamut::groom

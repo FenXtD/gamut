@@ -419,3 +419,27 @@ TEST_CASE("groom mimic (ADR-1506): brows and lashes placed from the eyes sit on 
     CHECK(lashes.mean.z > eyes.a.z + 0.008f); // on the lid in front of the eyeball
     CHECK(eye_region_mask(s, Region::Beard, eyes).empty());
 }
+
+// ADR-2629: the Character studio's "Strands" hair: a design and look become a bald model and a
+// scalp strand groom grown on it, with no scalp cards left to draw under the strands.
+TEST_CASE("groom mimic (ADR-2629): a MIMIC look's hairstyle becomes a scalp strand groom on its bald model") {
+    const mimic::Design design;
+    mimic::Look look;
+    CHECK_FALSE(mimic_look_groom(design, look).ok()); // no hairstyle
+    look.hair_style = mimic::HairStyle::Bob;
+    look.hair_seed = 5;
+    auto r = mimic_look_groom(design, look, "hero", MimicGroomOptions{.strands_per_cm2 = 30});
+    REQUIRE(r.ok());
+    const MimicLookGroom& g = r.value();
+    CHECK(g.groom.name == "hero");
+    REQUIRE(g.groom.layers.size() == 1);
+    CHECK(g.groom.layers[0].name == "scalp");
+    CHECK(g.groom.layers[0].strands.size() > 1000);
+    CHECK(g.locks > 50);
+    CHECK(validate(g.groom).ok());
+    for (const anatomy::BodyPart& p : g.body.parts) CHECK(p.name != "hair_scalp");
+    // The same look grows the same hair.
+    auto again = mimic_look_groom(design, look, "hero", MimicGroomOptions{.strands_per_cm2 = 30});
+    REQUIRE(again.ok());
+    CHECK(again.value().groom.layers[0].guides[7].points.back().x == g.groom.layers[0].guides[7].points.back().x);
+}
