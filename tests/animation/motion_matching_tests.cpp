@@ -4,6 +4,7 @@
 #include "gamut/animation/animation.hpp"
 #include "gamut/animation/motion_matching.hpp"
 #include "gamut/scene/scene.hpp"
+#include "../timing_budget.hpp"
 
 #include <doctest.h>
 
@@ -382,10 +383,10 @@ TEST_CASE("motion matching: large databases build, search and animate a crowd wi
     }
     MESSAGE("database: " << db->frames() << " frames built in " << build_ms << " ms; search " << pruned_us
                          << " us pruned vs " << brute_us << " us brute force; 64 characters: " << frame_ms << " ms per update");
-    CHECK(build_ms < 30000.0);
-    CHECK(pruned_us < 5000.0);
-    CHECK(frame_ms < 200.0);
-    CHECK(pruned_us < brute_us * 0.5 + 10.0); // nearest-first pruning skips most of the database
+    GAMUT_CHECK_BUDGET(build_ms, 30000.0);
+    GAMUT_CHECK_BUDGET(pruned_us, 5000.0);
+    GAMUT_CHECK_BUDGET(frame_ms, 200.0);
+    GAMUT_CHECK_BUDGET(pruned_us, brute_us * 0.5 + 10.0); // nearest-first pruning skips most of the database
 }
 
 TEST_CASE("motion matching: clip patterns and tagged subsets (ADR-1582)") {

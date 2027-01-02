@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Tests: wall-clock performance budgets are asserted only in optimised builds without sanitizers, through the shared `GAMUT_CHECK_BUDGET` in `tests/timing_budget.hpp`; Debug and sanitizer runs print the measurement instead of guessing a slowdown factor per file (ADR-2677).
 - Tools: `tools/lint/run_clang_tidy.py --cache DIR` reuses the clean result of every translation unit whose preprocessed source, flags, clang-tidy version and profile are unchanged; CI keeps the cache between runs, so the clang-tidy job analyses only what a push changed instead of all 520 files (ADR-2676).
 - Studio: the shipped-texture preview no longer re-hashes every texture on the main thread when another project (another Studio, a CLI import or a test) hits the shared cooked cache and touches the cooked files' times; only real content changes are resolved again (ADR-2675).
 - Groom: locs, box braids and cornrows hairstyles grow as sectioned ropes and braids on MIMIC heads (ADR-2674).

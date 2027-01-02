@@ -7,6 +7,7 @@
 #include "skin_test_meshes.hpp"
 #include "gamut/render/skinning.hpp"
 #include "gamut/runtime/scene_rendering.hpp"
+#include "../timing_budget.hpp"
 
 #include <chrono>
 #include <cstdlib>
@@ -362,7 +363,7 @@ TEST_CASE("gpu skinning: crowd agents cost less CPU per frame than animator char
     CHECK(a.skinned == N);
     CHECK(c.crowd_agents == N);
     MESSAGE(N << " skinned characters, CPU animation+extract: Animator " << animator_ms << " ms, CrowdAgent " << crowd_ms << " ms");
-    CHECK(crowd_ms < animator_ms);
+    GAMUT_CHECK_BUDGET(crowd_ms, animator_ms);
 }
 
 // ADR-0206: dual quaternion skinning on the GPU. A tube (elbow/forearm stand-in) is twisted 170

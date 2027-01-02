@@ -90,7 +90,7 @@ A subsystem labelled **Finished** in [Known limitations](docs/KNOWN_LIMITATIONS.
 
 ## Code expectations
 
-C++20; RAII and explicit ownership; no hidden global mutable state; return `Result`/error values with context instead of crashing on bad input; validate everything read from disk or the network; keep module dependencies pointing downward (see ARCHITECTURE.md); add tests with every behaviour change; note platform fallbacks. Do not commit build output, credentials, private data or unlicensed assets.
+C++20; RAII and explicit ownership; no hidden global mutable state; return `Result`/error values with context instead of crashing on bad input; validate everything read from disk or the network; keep module dependencies pointing downward (see ARCHITECTURE.md); add tests with every behaviour change; note platform fallbacks. Assert a wall-clock performance budget in a test with `GAMUT_CHECK_BUDGET` from `tests/timing_budget.hpp`, which checks it in optimised builds only and reports it elsewhere (ADR-2677). Do not commit build output, credentials, private data or unlicensed assets.
 
 ## Commits
 

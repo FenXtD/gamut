@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Performance budgets for destruction, cloth and vehicles (ADR-0476). Each case builds a load a
 // game scene could plausibly have, measures the physics step on the real Jolt backend and checks
-// loose limits that Debug and sanitizer builds also meet. The Release numbers are recorded in
-// docs/KNOWN_LIMITATIONS.md; the MESSAGE lines print them for each run.
+// loose limits in optimised builds; Debug and sanitizer builds report the times only (ADR-2677).
+// The Release numbers are recorded in docs/KNOWN_LIMITATIONS.md; the MESSAGE lines print them.
 #include "gamut/physics/physics.hpp"
+#include "../timing_budget.hpp"
 
 #include <doctest.h>
 
@@ -85,8 +86,8 @@ TEST_CASE("budget: ten walls of 32 pieces shatter and their debris settles") {
     const double step_ms = ms_since(t0) / kSteps;
     MESSAGE("destruction: 10 walls x 32 pieces break in " << break_ms << " ms; " << moving << " loose fragments step in "
                                                          << step_ms << " ms on average, worst " << worst << " ms");
-    CHECK(break_ms < 2000.0);
-    CHECK(step_ms < 200.0);
+    GAMUT_CHECK_BUDGET(break_ms, 2000.0);
+    GAMUT_CHECK_BUDGET(step_ms, 200.0);
 }
 
 TEST_CASE("budget: sixteen 24 x 24 cloths (10,000 particles) simulate") {
@@ -116,7 +117,7 @@ TEST_CASE("budget: sixteen 24 x 24 cloths (10,000 particles) simulate") {
         const double step_ms = ms_since(t0) / kSteps;
         MESSAGE("cloth: 16 cloths, " << world->stats().cloth_particles << " particles, self-collision " << self << ": "
                                      << step_ms << " ms per step");
-        CHECK(step_ms < 400.0);
+        GAMUT_CHECK_BUDGET(step_ms, 400.0);
     }
 }
 
@@ -160,5 +161,5 @@ TEST_CASE("budget: thirty-two cars drive on their suspension") {
     for (const Entity c : cars) moved += world->vehicle_state(c).speed;
     MESSAGE("vehicles: 32 cars: " << step_ms << " ms per step, mean speed " << moved / 32.0f << " m/s after 4 s");
     CHECK(moved / 32.0f > 3.0f); // they really drive
-    CHECK(step_ms < 200.0);
+    GAMUT_CHECK_BUDGET(step_ms, 200.0);
 }

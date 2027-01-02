@@ -3,6 +3,7 @@
 #include "gamut/anatomy/anatomy.hpp"
 #include "gamut/anatomy/mimic.hpp"
 #include "gamut/core/json.hpp"
+#include "../timing_budget.hpp"
 
 #include <doctest.h>
 
@@ -14,17 +15,6 @@
 
 using namespace gamut;
 
-// Sanitizer builds run 10-50x slower; their timing budgets only guard against regressions in kind.
-#if defined(__SANITIZE_THREAD__) || defined(__SANITIZE_ADDRESS__)
-#define GAMUT_TEST_SANITIZED 1
-#elif defined(__has_feature)
-#if __has_feature(thread_sanitizer) || __has_feature(address_sanitizer) || __has_feature(memory_sanitizer)
-#define GAMUT_TEST_SANITIZED 1
-#endif
-#endif
-#ifndef GAMUT_TEST_SANITIZED
-#define GAMUT_TEST_SANITIZED 0
-#endif
 using namespace gamut::anatomy;
 using math::Vec3;
 
@@ -320,14 +310,9 @@ TEST_CASE("Anatomy: a body generates within the performance budget") {
     }
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / kBodies;
     MESSAGE("anatomy: " << ms << " ms per body");
-    // Debug and sanitizer builds are far slower; the budget guards against regressions in kind.
-    // ADR-1496: Debug (no NDEBUG) gets the slow budget too; Windows Debug CI measured 307 ms.
-#if defined(NDEBUG) && !GAMUT_TEST_SANITIZED
-    constexpr double kBudgetMs = 250.0;
-#else
-    constexpr double kBudgetMs = 2500.0;
-#endif
-    CHECK(ms < kBudgetMs);
+    // Debug and sanitizer builds are far slower (Windows Debug CI measured 307 ms), so they
+    // report the time only (ADR-1496, ADR-2677).
+    GAMUT_CHECK_BUDGET(ms, 250.0);
 }
 
 TEST_CASE("Anatomy: tape measurements are plausible and follow the sliders") {

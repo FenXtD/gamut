@@ -7,6 +7,7 @@
 #include "gamut/assets/reference_rigs.hpp"
 #include "gamut/assets/skeleton.hpp"
 #include "gamut/render/skinning.hpp"
+#include "../timing_budget.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -163,6 +164,6 @@ TEST_CASE("reference rigs: CPU pose, palette and skinning cost") {
                 << d.vertices.size() << " verts); palette " << palette_bytes << " B, skin stream " << skin_bytes << " B");
         CHECK(palette_bytes == m.skins[0].joints.size() * 64);
         CHECK(sizeof(render::SkinVertex) == 24);
-        CHECK(pose_ms < 5.0);
+        GAMUT_CHECK_BUDGET(pose_ms, 5.0);
     }
 }

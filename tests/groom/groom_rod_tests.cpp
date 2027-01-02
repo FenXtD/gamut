@@ -3,6 +3,7 @@
 #include "gamut/groom/rods.hpp"
 #include "gamut/groom/component.hpp"
 #include "gamut/groom/field.hpp"
+#include "../timing_budget.hpp"
 
 #include <doctest.h>
 
@@ -19,18 +20,6 @@ using namespace gamut::groom;
 using math::Vec3;
 
 namespace {
-#if defined(__SANITIZE_THREAD__) || defined(__SANITIZE_ADDRESS__)
-constexpr double kTimeScale = 10.0;
-#elif defined(__has_feature)
-#if __has_feature(thread_sanitizer) || __has_feature(address_sanitizer)
-constexpr double kTimeScale = 10.0;
-#else
-constexpr double kTimeScale = 1.0;
-#endif
-#else
-constexpr double kTimeScale = 1.0;
-#endif
-
 // One straight guide of `n` points from the origin along `dir`.
 Layer straight(float length, std::uint32_t n, Vec3 dir = {1, 0, 0}, Vec3 normal = {0, 1, 0}) {
     Layer l;
@@ -202,14 +191,9 @@ TEST_CASE("Cosserat rods: collisions, teleports and timing") {
                                  << sim.stats().max_stretch);
     CHECK(sim.stats().max_penetration < 1e-4f);
     CHECK(sim.stats().max_stretch < 5e-3f);
-    // Unoptimised builds are about 4x slower (Linux and Windows Debug CI measured 104 ms); the
-    // budget there guards against regressions in kind, as in the anatomy budget (ADR-1496).
-#ifdef NDEBUG
-    constexpr double kDebugScale = 1.0;
-#else
-    constexpr double kDebugScale = 8.0;
-#endif
-    CHECK(ms < 25.0 * kTimeScale * kDebugScale);
+    // Unoptimised builds are about 4x slower (Linux and Windows Debug CI measured 104 ms), so
+    // the budget is asserted in optimised builds only (ADR-2677).
+    GAMUT_CHECK_BUDGET(ms, 25.0);
     sim.step(1.0f / 60, Attachment{{2, 0, 0}, {}, 1}, s, std::span(&head, 1));
     CHECK(sim.stats().reset);
     CHECK(math::length(sim.positions()[0] - (Vec3{2, 0, 0} + l.guides[0].points[0])) < 1e-6f);

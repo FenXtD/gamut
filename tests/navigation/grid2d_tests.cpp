@@ -4,6 +4,7 @@
 #include "gamut/navigation/navigation.hpp"
 #include "gamut/physics/physics.hpp"
 #include "gamut/scene/reflect.hpp"
+#include "../timing_budget.hpp"
 
 #include <doctest.h>
 
@@ -14,19 +15,6 @@
 #include <numbers>
 #include <ostream>
 #include <vector>
-
-// Sanitizer builds run this code several times slower, so timing budgets scale with them.
-#if defined(__SANITIZE_THREAD__) || defined(__SANITIZE_ADDRESS__)
-constexpr double kNavTimeScale = 4.0;
-#elif defined(__has_feature)
-#if __has_feature(thread_sanitizer) || __has_feature(address_sanitizer)
-constexpr double kNavTimeScale = 4.0;
-#else
-constexpr double kNavTimeScale = 1.0;
-#endif
-#else
-constexpr double kNavTimeScale = 1.0;
-#endif
 
 using namespace gamut;
 using namespace gamut::navigation;
@@ -177,7 +165,7 @@ TEST_CASE("nav2d: huge and non-finite positions are sampled safely (ADR-1320)") 
     (void)nav.find_path({-3, 0}, {1e8f, 0}, path);
     (void)nav.find_path({-3, 0}, {nan, 0}, path);
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-    CHECK(ms < 1000.0 * kNavTimeScale);
+    GAMUT_CHECK_BUDGET(ms, 1000.0);
     // Path ends far outside the grid clamp onto its border without an out-of-range conversion
     // (ADR-1325; checked by the UBSan build).
     CHECK(nav.find_path({-1e30f, 0}, {3, 0}, path));
@@ -417,9 +405,8 @@ TEST_CASE("nav2d avoidance: 400 agents crossing stay apart within a frame budget
     for (Entity e : right) arrived += c.nav.nav2d().agent_state(e).reached ? 1 : 0;
     MESSAGE("arrived " << arrived << " of 400; infeasible last frame " << st.avoidance_infeasible);
     CHECK(arrived >= 390); // measured: 400 of 400 (dense formations swapping through each other)
-    // Generous for Debug runners; ASan/UBSan measured 30.5 ms (run 51840691010), so sanitizer
-    // builds get four times the budget.
-    CHECK(total_ms / frames < 25.0 * kNavTimeScale);
+    // ASan/UBSan measured 30.5 ms (run 51840691010); asserted in optimised builds only (ADR-2677).
+    GAMUT_CHECK_BUDGET(total_ms / frames, 25.0);
 }
 
 TEST_CASE("nav2d avoidance: arrived agents step aside unless yield_when_arrived is off") {

@@ -5,6 +5,7 @@
 #include "gamut/groom/mimic.hpp"
 #include "gamut/groom/simulation.hpp"
 #include "gamut/core/json.hpp"
+#include "../timing_budget.hpp"
 
 #include <doctest.h>
 
@@ -21,20 +22,6 @@ using math::Vec3;
 namespace mimic = gamut::anatomy::mimic;
 
 namespace {
-// Sanitizer builds run this code 10-40x slower, so the timing budget scales with them
-// (as in groom_sim_tests.cpp).
-#if defined(__SANITIZE_THREAD__) || defined(__SANITIZE_ADDRESS__)
-constexpr double kTimeScale = 10.0;
-#elif defined(__has_feature)
-#if __has_feature(thread_sanitizer) || __has_feature(address_sanitizer)
-constexpr double kTimeScale = 10.0;
-#else
-constexpr double kTimeScale = 1.0;
-#endif
-#else
-constexpr double kTimeScale = 1.0;
-#endif
-
 // Arc length over end-to-end distance of a polyline.
 // Arc length: the guide keeps the lock's path (curl) when it samples densely enough. Chord-based
 // ratios are useless here: tight afro locks have chords of a few mm, which the root snap moves.
@@ -170,18 +157,9 @@ TEST_CASE("groom mimic (ADR-1128): MIMIC brows, lashes and beard become strand l
         CHECK(bind_layer(l, f.layers[i].surface.surface).ok());
     }
     MESSAGE("face groom built in " << ms << " ms");
-    // MSVC Debug builds (no inlining, checked iterators) measured 7.2 s on the shared Windows
-    // runner (run 51840691010), so they get three times the budget. GCC and Clang Debug builds
-    // measured 5.7 s on the Linux runner with one test process per core (run 52092414239,
-    // ADR-1331), so they get twice the budget.
-#if defined(_MSC_VER) && !defined(__clang__) && !defined(NDEBUG)
-    constexpr double kMsvcDebugScale = 3.0;
-#elif !defined(NDEBUG)
-    constexpr double kMsvcDebugScale = 2.0;
-#else
-    constexpr double kMsvcDebugScale = 1.0;
-#endif
-    CHECK(ms < 5000 * kTimeScale * kMsvcDebugScale);
+    // Debug builds measured 5.7 to 7.2 s (runs 51840691010, 52092414239); the budget is
+    // asserted in optimised builds only (ADR-2677).
+    GAMUT_CHECK_BUDGET(ms, 5000.0);
 }
 
 TEST_CASE("groom mimic (ADR-1130): a MIMIC scalp and face groom round-trips through .vgroom") {

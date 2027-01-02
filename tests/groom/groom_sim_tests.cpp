@@ -2,6 +2,7 @@
 // Gamut MIMIC Groom guide simulation (ADR-0368).
 #include "gamut/core/jobs.hpp"
 #include "gamut/groom/simulation.hpp"
+#include "../timing_budget.hpp"
 
 #include <doctest.h>
 
@@ -20,20 +21,6 @@ using math::Vec3;
 namespace {
 
 constexpr float kPi = 3.14159265358979f;
-
-// Sanitizer builds run this code 10-40x slower (TSan instruments every load and store), so
-// the timing budget scales with them instead of being skipped.
-#if defined(__SANITIZE_THREAD__) || defined(__SANITIZE_ADDRESS__)
-constexpr double kTimeScale = 10.0;
-#elif defined(__has_feature)
-#if __has_feature(thread_sanitizer) || __has_feature(address_sanitizer)
-constexpr double kTimeScale = 10.0;
-#else
-constexpr double kTimeScale = 1.0;
-#endif
-#else
-constexpr double kTimeScale = 1.0;
-#endif
 
 Surface head(float r = 0.1f) {
     Surface s;
@@ -331,7 +318,7 @@ TEST_CASE("groom sim: a full scalp steps within budget") {
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / 60.0;
     MESSAGE("guide sim " << sim.guide_count() << " guides x " << sim.points_per_guide() << " points: " << ms
                          << " ms/frame");
-    CHECK(ms < 20.0 * kTimeScale);
+    GAMUT_CHECK_BUDGET(ms, 20.0);
 }
 
 // --- ADR-0981: follow (velocity shock propagation), hair-hair grid, sag-free styling -------------
@@ -819,13 +806,8 @@ TEST_CASE("groom sim (ADR-1497): a full scalp under wind keeps its wisps apart, 
         CHECK(std::isfinite(speed));
         CHECK(speed < 0.1);
         // MSVC Debug builds ran this at 31.9 ms/frame on the Windows runner (run 52757278327),
-        // so unoptimised builds get twice the budget, as in groom_mimic_tests.cpp.
-#if !defined(NDEBUG)
-        constexpr double kDebugScale = 2.0;
-#else
-        constexpr double kDebugScale = 1.0;
-#endif
-        CHECK(ms < 25.0 * kTimeScale * kDebugScale);
+        // so the budget is asserted in optimised builds only (ADR-2677).
+        GAMUT_CHECK_BUDGET(ms, 25.0);
         if (out) out->assign(sim.positions().begin(), sim.positions().end());
         return sim.stats();
     };

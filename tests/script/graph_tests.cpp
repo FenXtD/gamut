@@ -11,6 +11,7 @@
 #include "gamut/script/script.hpp"
 
 #include "doctest.h"
+#include "../timing_budget.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -1336,5 +1337,5 @@ TEST_CASE("graph: large graphs validate, compile, load and run within budget") {
     CHECK((*host)->stats().errors == 0);
     auto count = (*host)->eval("return 0");
     CHECK(count.ok());
-    CHECK(per_frame < 1000.0);
+    GAMUT_CHECK_BUDGET(per_frame, 1000.0);
 }

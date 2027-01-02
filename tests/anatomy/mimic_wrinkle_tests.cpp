@@ -1,5 +1,6 @@
 // MIMIC animated wrinkle maps (ADR-0696): WM1..WM3 normal maps, CM1..CM3 colour maps, region masks.
 #include "gamut/anatomy/mimic.hpp"
+#include "../timing_budget.hpp"
 #include <doctest.h>
 #include <algorithm>
 #include <array>
@@ -118,7 +119,7 @@ TEST_CASE("MIMIC wrinkles: baked maps sit beside the skin maps and rebaking repl
     REQUIRE(mimic::bake_wrinkles(b));
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     MESSAGE("bake_wrinkles at 256 px: ", ms, " ms");
-    CHECK(ms < 20000.0);
+    GAMUT_CHECK_BUDGET(ms, 20000.0);
     REQUIRE(b.wrinkles.ok());
     const std::size_t count = b.textures.size();
     const Texture& n = b.textures[std::size_t(b.parts[0].normal_texture)];

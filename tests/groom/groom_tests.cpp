@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Gamut MIMIC Groom (ADR-0367): guides, render strands, LOD, regions and .vgroom.
 #include "gamut/groom/groom.hpp"
+#include "../timing_budget.hpp"
 
 #include <doctest.h>
 
@@ -297,7 +298,7 @@ TEST_CASE("groom: deforming a full scalp stays within a frame budget") {
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     MESSAGE("deform " << out.strands << " strands x " << out.points_per_strand << " points: " << ms << " ms");
     CHECK(out.strands > 17000);
-    CHECK(ms < 2000.0); // debug build, generous: the shader path replaces this on GPU
+    GAMUT_CHECK_BUDGET(ms, 2000.0); // the shader path replaces this on GPU
 }
 
 TEST_CASE("groom: GPU deform inputs mirror deform_strands (ADR-0982)") {

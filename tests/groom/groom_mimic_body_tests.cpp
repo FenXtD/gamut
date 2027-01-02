@@ -2,6 +2,7 @@
 // ADR-1910: MIMIC body hair and peach fuzz as strand layers grown on the body's skin.
 #include "gamut/anatomy/mimic.hpp"
 #include "gamut/groom/mimic.hpp"
+#include "../timing_budget.hpp"
 
 #include <doctest.h>
 
@@ -17,18 +18,6 @@ using math::Vec3;
 namespace mimic = gamut::anatomy::mimic;
 
 namespace {
-#if defined(__SANITIZE_THREAD__) || defined(__SANITIZE_ADDRESS__)
-constexpr double kTimeScale = 10.0;
-#elif defined(__has_feature)
-#if __has_feature(thread_sanitizer) || __has_feature(address_sanitizer)
-constexpr double kTimeScale = 10.0;
-#else
-constexpr double kTimeScale = 1.0;
-#endif
-#else
-constexpr double kTimeScale = 1.0;
-#endif
-
 const anatomy::Body& male() {
     static const anatomy::Body b = mimic::generate();
     return b;
@@ -67,7 +56,7 @@ TEST_CASE("MIMIC body hair grows valid tract layers on the male default") {
     }
     const auto s = stats(h.groom);
     MESSAGE("body hair: " << h.groom.layers.size() << " layers, " << s.strands << " strands, " << ms << " ms");
-    CHECK(ms < 20000.0 * kTimeScale);
+    GAMUT_CHECK_BUDGET(ms, 20000.0);
 }
 
 TEST_CASE("MIMIC body hair follows the hair streams") {

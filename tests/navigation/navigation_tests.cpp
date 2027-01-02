@@ -5,6 +5,7 @@
 #include "gamut/navigation/navigation.hpp"
 #include "gamut/physics/physics.hpp"
 #include "gamut/scene/reflect.hpp"
+#include "../timing_budget.hpp"
 
 #include <doctest.h>
 
@@ -644,7 +645,7 @@ TEST_CASE("navigation: large levels build tiled navmeshes and rebuild only touch
     CHECK_FALSE(partial);
     MESSAGE("tiled navmesh 200x200 m: " << tiles << " tiles, full build " << full_ms << " ms, one-crate rebuild "
                                         << incr_ms << " ms (" << nav.stats().tiles_rebuilt << " tiles)");
-    CHECK(incr_ms < full_ms);
+    GAMUT_CHECK_BUDGET(incr_ms, full_ms);
 
     // Agents keep walking across tile borders and through incremental rebuilds.
     gameplay::Simulation sim;
