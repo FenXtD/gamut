@@ -252,6 +252,8 @@ public:
             error(0, {}, "this is not a procedural graph");
             return false;
         }
+        for (const GraphNode& n : g_.nodes)
+            nodes_.emplace(n.id, &n);
         for (const GraphNode& n : g_.nodes) {
             const NodeDesc* d = find_desc(n.type);
             if (!d) {
@@ -280,7 +282,12 @@ public:
     void run() {
         if (!check()) return;
         const std::uint32_t out_id = outputs_nodes_.front();
-        Points result = input(*g_.node(out_id), "points");
+        plan(out_id);
+        // Dependency order, so no node waits on a recursive call: a chain as long as the
+        // document allows (20,000 nodes) runs in constant stack depth.
+        for (const std::uint32_t id : order_)
+            evaluate(id);
+        Points result = input(*node(out_id), "points");
         if (has_errors()) return;
         out_.points = std::move(result);
     }
@@ -293,6 +300,11 @@ private:
         out_.diagnostics.push_back({GraphDiagnostic::Severity::Warning, node, {}, std::move(message)});
     }
     [[nodiscard]] bool has_errors() const noexcept { return !out_.ok(); }
+    // By id, through an index built once (ScriptGraph::node is a linear search).
+    [[nodiscard]] const GraphNode* node(std::uint32_t id) const {
+        const auto it = nodes_.find(id);
+        return it == nodes_.end() ? nullptr : it->second;
+    }
 
     static const PinDesc* find_pin(const std::vector<PinDesc>& pins, std::string_view name) {
         for (const PinDesc& p : pins)
@@ -301,8 +313,8 @@ private:
     }
 
     void check_link(const GraphLink& l) {
-        const GraphNode* from = g_.node(l.from_node);
-        const GraphNode* to = g_.node(l.to_node);
+        const GraphNode* from = node(l.from_node);
+        const GraphNode* to = node(l.to_node);
         if (!from || !to) {
             error(from ? l.to_node : l.from_node, {}, "a link points at a node that does not exist");
             return;
@@ -532,6 +544,9 @@ private:
     void warn_unused() {
         // Walk upstream from the Output node (a std::set worklist: GCC 15 reports a false
         // -Wfree-nonheap-object for a copied std::vector here).
+        std::map<std::uint32_t, std::vector<std::uint32_t>> feeders; // node -> the nodes linked into it
+        for (const auto& [key, link] : links_)
+            feeders[key.first].push_back(link->from_node);
         std::map<std::uint32_t, bool> used;
         std::set<std::uint32_t> todo{outputs_nodes_.front()};
         while (!todo.empty()) {
@@ -539,28 +554,65 @@ private:
             todo.erase(todo.begin());
             if (used[id]) continue;
             used[id] = true;
-            for (const auto& [key, link] : links_)
-                if (key.first == id) todo.insert(link->from_node);
+            for (const std::uint32_t from : feeders[id])
+                if (!used[from]) todo.insert(from);
         }
         for (const GraphNode& n : g_.nodes)
             if (!used[n.id]) warning(n.id, "not connected to the Output node; it makes nothing");
     }
 
-    // The points arriving at input `name` of `n` (empty when unlinked).
+    [[nodiscard]] static std::size_t output_index(const NodeDesc& d, std::string_view pin_name) noexcept {
+        for (std::size_t i = 0; i < d.outputs.size(); ++i)
+            if (d.outputs[i].name == pin_name) return i;
+        return d.outputs.size();
+    }
+
+    // The nodes the Output depends on, each after everything it reads (an iterative post-order
+    // walk over the links), and how many links read each of their outputs.
+    void plan(std::uint32_t out_id) {
+        std::map<std::uint32_t, std::vector<const GraphLink*>> inputs_of;
+        for (const auto& [key, link] : links_)
+            inputs_of[key.first].push_back(link);
+        std::set<std::uint32_t> seen{out_id};
+        std::vector<std::pair<std::uint32_t, std::size_t>> stack{{out_id, 0}};
+        while (!stack.empty()) {
+            auto& [id, next] = stack.back();
+            const auto& ins = inputs_of[id];
+            if (next == ins.size()) {
+                if (id != out_id) order_.push_back(id);
+                stack.pop_back();
+                continue;
+            }
+            const GraphLink* l = ins[next++];
+            const std::size_t idx = output_index(*desc_.at(l->from_node), l->from_pin);
+            ++reads_[std::make_pair(l->from_node, idx)];
+            if (seen.insert(l->from_node).second) stack.emplace_back(l->from_node, 0);
+        }
+    }
+
+    // The points arriving at input `name` of `n` (empty when unlinked). The last link to read an
+    // output takes it without a copy, and the node's points are freed with it, so a long chain
+    // holds one or two point sets at a time rather than one per node.
     Points input(const GraphNode& n, std::string_view name) {
         const auto it = links_.find(std::make_pair(n.id, std::string(name)));
         if (it == links_.end()) return {};
         const GraphLink& l = *it->second;
-        const std::vector<Points>& outs = evaluate(l.from_node);
-        const NodeDesc& d = *desc_.at(l.from_node);
-        for (std::size_t i = 0; i < d.outputs.size() && i < outs.size(); ++i)
-            if (d.outputs[i].name == l.from_pin) return outs[i];
-        return {};
+        const auto cached = cache_.find(l.from_node);
+        if (cached == cache_.end()) return {};
+        std::vector<Points>& outs = cached->second;
+        const std::size_t idx = output_index(*desc_.at(l.from_node), l.from_pin);
+        if (idx >= outs.size()) return {};
+        const auto reads = reads_.find(std::make_pair(l.from_node, idx));
+        if (reads != reads_.end() && reads->second > 0) {
+            --reads->second;
+            if (reads->second == 0) return std::exchange(outs[idx], Points{});
+        }
+        return outs[idx];
     }
 
-    const std::vector<Points>& evaluate(std::uint32_t id) {
-        if (const auto it = cache_.find(id); it != cache_.end()) return it->second;
-        const GraphNode& n = *g_.node(id);
+    void evaluate(std::uint32_t id) {
+        if (cache_.contains(id)) return;
+        const GraphNode& n = *node(id);
         std::vector<Points> outs = compute(n);
         for (const Points& p : outs)
             if (p.size() > kMaxProceduralPoints) {
@@ -568,7 +620,10 @@ private:
                 outs.assign(outs.size(), Points{});
                 break;
             }
-        return cache_[id] = std::move(outs);
+        // Outputs nothing reads (an unused `outside`) are dropped at once.
+        for (std::size_t i = 0; i < outs.size(); ++i)
+            if (!reads_.contains(std::make_pair(id, i))) outs[i] = Points{};
+        cache_[id] = std::move(outs);
     }
 
     [[nodiscard]] ProceduralPoint make_point(const GraphNode& n, std::size_t index, Vec3 position) const {
@@ -1050,9 +1105,12 @@ private:
     const ProceduralContext& ctx_;
     ProceduralResult& out_;
     std::unordered_map<std::uint32_t, const NodeDesc*> desc_;
+    std::unordered_map<std::uint32_t, const GraphNode*> nodes_;
     std::vector<std::uint32_t> outputs_nodes_;
     std::map<std::pair<std::uint32_t, std::string>, const GraphLink*> links_;
     std::unordered_map<std::uint32_t, std::vector<Points>> cache_;
+    std::vector<std::uint32_t> order_;                                   // dependency order (plan)
+    std::map<std::pair<std::uint32_t, std::size_t>, std::size_t> reads_; // links still to read each output
     std::unordered_map<std::string, std::optional<ProceduralSpline>> splines_;
 };
 

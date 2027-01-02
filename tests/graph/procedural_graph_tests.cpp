@@ -837,3 +837,61 @@ TEST_CASE("pcg: Mesh Surface scatters points over a mesh by area with face norma
     g.node(surf)->inputs.set("mesh", Value("Rock"));
     CHECK(graph::evaluate_procedural_graph(g, ctx).error_text().find("no triangles with area") != std::string::npos);
 }
+
+TEST_CASE(
+    "pcg: a chain as long as a document allows evaluates without recursion, and one output feeds several readers") {
+    // 19,998 Transform nodes between a Grid and the Output: the 20,000-node document limit. A
+    // recursive evaluator needs a stack frame per node here.
+    ScriptGraph g = procedural();
+    const std::uint32_t grid = g.add_node("pcg.grid");
+    g.node(grid)->inputs.set("count_x", Value(3.0));
+    g.node(grid)->inputs.set("count_z", Value(2.0));
+    // Built directly: ScriptGraph::add_node and connect search the whole document each time.
+    std::uint32_t last = grid;
+    for (std::uint32_t i = 0; i < 19'998; ++i) {
+        graph::GraphNode t;
+        t.id = grid + 1 + i;
+        t.type = "pcg.transform";
+        t.inputs.set("offset", vec(0, 0.001, 0));
+        t.inputs.set("yaw_max", Value(0.0));
+        g.nodes.push_back(std::move(t));
+        g.links.push_back({last, "points", grid + 1 + i, "points"});
+        last = grid + 1 + i;
+    }
+    graph::GraphNode out;
+    out.id = last + 1;
+    out.type = std::string(graph::kProceduralOutputNode);
+    g.nodes.push_back(std::move(out));
+    g.links.push_back({last, "points", last + 1, "points"});
+    const auto r = graph::evaluate_procedural_graph(g);
+    REQUIRE_MESSAGE(r.ok(), r.error_text());
+    REQUIRE(r.points.size() == 6);
+    for (const auto& p : r.points)
+        CHECK(p.position.y == doctest::Approx(19.998).epsilon(1e-3));
+
+    // One pin read by both inputs of a Merge and by a Difference: every reader gets the whole set.
+    ScriptGraph f = procedural();
+    const std::uint32_t src = f.add_node("pcg.grid");
+    f.node(src)->inputs.set("count_x", Value(4.0));
+    f.node(src)->inputs.set("count_z", Value(4.0));
+    const std::uint32_t merge = f.add_node("pcg.merge");
+    REQUIRE(f.connect(src, "points", merge, "a"));
+    REQUIRE(f.connect(src, "points", merge, "b"));
+    const std::uint32_t moved = f.add_node("pcg.transform");
+    f.node(moved)->inputs.set("offset", vec(100, 0, 0));
+    REQUIRE(f.connect(merge, "points", moved, "points"));
+    const std::uint32_t diff = f.add_node("pcg.difference");
+    REQUIRE(f.connect(moved, "points", diff, "points"));
+    REQUIRE(f.connect(src, "points", diff, "exclude"));
+    const std::uint32_t both = f.add_node("pcg.merge");
+    REQUIRE(f.connect(diff, "points", both, "a"));
+    REQUIRE(f.connect(src, "points", both, "b"));
+    output_from(f, both);
+    const auto fr = graph::evaluate_procedural_graph(f);
+    REQUIRE_MESSAGE(fr.ok(), fr.error_text());
+    CHECK(fr.points.size() == 32 + 16);
+    const auto again = graph::evaluate_procedural_graph(f);
+    REQUIRE(again.points.size() == fr.points.size());
+    for (std::size_t i = 0; i < fr.points.size(); ++i)
+        CHECK(again.points[i].seed == fr.points[i].seed);
+}
