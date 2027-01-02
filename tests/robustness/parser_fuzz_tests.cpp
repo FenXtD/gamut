@@ -37,6 +37,7 @@
 #include "gamut/gameplay/save.hpp"
 #include "gamut/graph/graph.hpp"
 #include "gamut/graph/material_graph.hpp"
+#include "gamut/graph/procedural_graph.hpp"
 #include "gamut/net/net.hpp"
 #include "gamut/project/project.hpp"
 #include "gamut/render/image.hpp"
@@ -520,6 +521,69 @@ TEST_CASE("fuzz: graphs, behaviour trees and sequences") {
         auto g = graph::parse_graph(as_text(b));
         if (!g.ok()) return verdict(g);
         return graph_target(graph::graph_to_json(*g), ok);
+    });
+
+    // Procedural graphs (.vpcg, ADR-2501): parse, validate and evaluate against a context whose
+    // surface, spline, mesh and volume lookups all answer, so every node's lookup path runs.
+    std::vector<json::Value> procedural = {graph::graph_to_json(graph::starter_procedural_graph())};
+    {
+        graph::ScriptGraph g;
+        g.domain = graph::GraphDomain::Procedural;
+        const std::uint32_t fill = g.add_node("pcg.volume_sample");
+        g.node(fill)->inputs.set("volume", json::Value(std::string("v")));
+        g.node(fill)->inputs.set("jitter", json::Value(0.5));
+        const std::uint32_t moss = g.add_node("pcg.mesh_surface");
+        g.node(moss)->inputs.set("mesh", json::Value(std::string("m")));
+        const std::uint32_t posts = g.add_node("pcg.spline_sample");
+        g.node(posts)->inputs.set("spline", json::Value(std::string("s")));
+        const std::uint32_t inside = g.add_node("pcg.volume_filter");
+        g.node(inside)->inputs.set("volume", json::Value(std::string("v")));
+        const std::uint32_t merge = g.add_node("pcg.merge");
+        const std::uint32_t both = g.add_node("pcg.merge");
+        const std::uint32_t out = g.add_node(std::string(graph::kProceduralOutputNode));
+        REQUIRE(g.connect(moss, "points", inside, "points"));
+        REQUIRE(g.connect(fill, "points", merge, "a"));
+        REQUIRE(g.connect(inside, "inside", merge, "b"));
+        REQUIRE(g.connect(merge, "points", both, "a"));
+        REQUIRE(g.connect(posts, "points", both, "b"));
+        REQUIRE(g.connect(both, "points", out, "points"));
+        procedural.push_back(graph::graph_to_json(g));
+    }
+    const auto procedural_target = [](const json::Value& doc, bool& ok) {
+        auto g = graph::graph_from_json(doc);
+        ok = g.ok();
+        if (ok) {
+            g->domain = graph::GraphDomain::Procedural;
+            (void)graph::validate_procedural_graph(*g);
+            (void)graph::procedural_graph_volume_names(*g);
+            graph::ProceduralContext ctx;
+            ctx.surface = [](float, float, graph::SurfaceHit& hit) {
+                hit.height = 1.0f;
+                return true;
+            };
+            ctx.splines = [](std::string_view, graph::ProceduralSpline& sp) {
+                sp.points = {{0, 0, 0}, {8, 0, 0}, {8, 0, 8}};
+                sp.closed = true;
+                return true;
+            };
+            ctx.meshes = [](std::string_view, graph::ProceduralMesh& m) {
+                m.positions = {{-2, 0, -2}, {2, 0, -2}, {2, 0, 2}};
+                m.indices = {0, 2, 1};
+                return true;
+            };
+            ctx.volumes = [](std::string_view, graph::ProceduralVolume& v) {
+                v.to_world = math::Mat4::scale({6, 4, 6});
+                return true;
+            };
+            (void)graph::evaluate_procedural_graph(*g, ctx);
+        }
+        return verdict(g);
+    };
+    fuzz_json("procedural_graph", procedural, procedural_target);
+    fuzz_bytes("procedural_graph", texts(procedural), [procedural_target](const Bytes& b, bool& ok) {
+        auto g = graph::parse_graph(as_text(b));
+        if (!g.ok()) return verdict(g);
+        return procedural_target(graph::graph_to_json(*g), ok);
     });
 
     const std::string tree = text_of_template_file(".vbt");
