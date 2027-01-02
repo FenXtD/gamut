@@ -24,9 +24,10 @@
 #include <memory>
 #include <optional>
 #include <span>
-#include <unordered_map>
 #include <string>
 #include <string_view>
+#include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace gamut::procgen {
@@ -120,6 +121,12 @@ struct ProceduralVolumeComponent {
 [[nodiscard]] std::uint64_t scene_volume_revision(scene::Scene& scene);
 // The same over the volumes called one of `names` only (as ADR-2680 does for splines).
 [[nodiscard]] std::uint64_t scene_volume_revision(scene::Scene& scene, std::span<const std::string> names);
+
+// Appends the volume's outline in world space for Studio to draw when it is selected: a box's 12
+// edges, or an ellipsoid's three axis ellipses of `segments` lines each (ADR-2688). Returns the
+// number of lines appended; non-finite or non-positive sizes append nothing.
+std::size_t procedural_volume_outline(const ProceduralVolumeComponent& volume, const math::Mat4& world,
+                                      std::vector<std::pair<math::Vec3, math::Vec3>>& out, int segments = 48);
 
 struct ProceduralGraphSettings {
     ProceduralGraphTextLoader loader;

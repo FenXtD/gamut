@@ -21390,3 +21390,12 @@ The next-longest jobs were the thread sanitizer at 73 minutes and Linux Release 
 - Evidence: procgen test "pcg: rebuilds spread over updates within a budget, fairly, and wait for a surface to settle (ADR-2687)" uses a fake clock to check one rebuild per update with `pending` counted, longest-waiting-first order, the unlimited default, and that a five-stroke sculpt leaves projected points on the old ground until three still updates have passed and then rebuilds once on the final ground.
 - Alternatives considered: rebuilding on a worker thread (the spawner mutates the scene, and evaluation results would need to be merged on the main thread anyway; kept for later); rebuilding only the terrain cells that changed (needs incremental, per-cell evaluation, which does not exist yet); a time-based settle delay instead of an update count (less predictable in tests and at low frame rates).
 - Consequences and limits: while a stroke is in progress the scattered objects float or sink until the terrain settles; a single rebuild bigger than the budget still runs whole; a rebuild still replaces every point of its component.
+
+### ADR-2688: Studio outlines selected Procedural Volumes
+
+- Status: Accepted
+- Context: a Procedural Volume entity (ADR-2681) had no bounds of its own in Studio, so a selected volume showed the 0.5 m fallback box, framing zoomed to its centre and there was no way to see what a Volume Sampler would fill.
+- Decision: `procgen::procedural_volume_outline` appends a volume's world-space outline, a box's 12 edges or an ellipsoid's three axis ellipses, and returns nothing for non-finite or non-positive sizes. Studio's entity bounds use the volume's box (for picking and framing) and a selected volume is drawn with its real shape in green, as post-process volumes are (ADR-1063).
+- Evidence: procgen test "pcg: procedural_volume_outline draws a box's edges and a sphere's three ellipses in world space (ADR-2688)" checks the box corners, that every ellipse point lies on the ellipsoid, that the ellipses close and that bad sizes draw nothing; Studio builds with the change.
+- Alternatives considered: drawing every volume all the time (cluttered in large scenes; selection matches other volumes); a filled translucent shape (needs a new render path in the viewport overlay).
+- Consequences and limits: only selected volumes are drawn; a volume with a MeshRenderer on the same entity keeps the mesh's box.

@@ -1735,6 +1735,8 @@ math::Aabb Editor::entity_bounds(Entity e, bool* has_mesh) {
         local = {box.min - math::Vec3{0.25f, 0.25f, 0.25f}, box.max + math::Vec3{0.25f, 0.25f, 0.25f}};
     } else if (const auto* fv = s.world().get<gameplay::FogVolumeComponent>(e)) {
         local = {fv->size * -0.5f, fv->size * 0.5f}; // the fog box (outlined when selected)
+    } else if (const auto* vol = s.world().get<procgen::ProceduralVolumeComponent>(e)) {
+        local = {vol->size * -0.5f, vol->size * 0.5f}; // the volume's box (outlined when selected, ADR-2688)
     } else if (const auto* pv = s.world().get<gameplay::PostProcessVolumeComponent>(e); pv && !pv->global) {
         // The volume's box, or the sphere's bounding cube (outlined when selected, ADR-0418, ADR-1053).
         const math::Vec3 half = pv->shape == gameplay::PostVolumeShape::Sphere ? math::Vec3{pv->radius, pv->radius, pv->radius} : pv->size * 0.5f;
@@ -2841,6 +2843,13 @@ void Editor::draw_overlays_3d(render::SceneRenderer& r) {
             outline_scratch_.clear();
             (void)gameplay::post_volume_blend_outline(*pv, m, outline_scratch_);
             for (const auto& [a, b] : outline_scratch_) r.line(a, b, {1.0f, 0.55f, 0.1f, 0.35f});
+        } else if (const auto* vol = s.world().get<procgen::ProceduralVolumeComponent>(e);
+                   vol && !s.world().has<MeshRendererComponent>(e)) {
+            // A Procedural Volume shows its box or ellipsoid (ADR-2688).
+            outline_scratch_.clear();
+            (void)procgen::procedural_volume_outline(*vol, m, outline_scratch_);
+            for (const auto& [a, b] : outline_scratch_)
+                r.line(a, b, {0.35f, 0.85f, 0.45f, 1});
         } else {
             const math::Aabb local = entity_bounds(e, nullptr);
             // Oriented box: transform the 8 corners and draw the 12 edges.

@@ -702,3 +702,34 @@ TEST_CASE("pcg: rebuilds spread over updates within a budget, fairly, and wait f
     CHECK(height() == doctest::Approx(5.0f));
     CHECK(sculpt.update(u) == 0);
 }
+
+TEST_CASE(
+    "pcg: procedural_volume_outline draws a box's edges and a sphere's three ellipses in world space (ADR-2688)") {
+    procgen::ProceduralVolumeComponent v;
+    v.size = {2, 4, 6};
+    const math::Mat4 at = math::Mat4::translation({10, 0, 0});
+    std::vector<std::pair<math::Vec3, math::Vec3>> lines;
+    CHECK(procgen::procedural_volume_outline(v, at, lines) == 12);
+    for (const auto& [a, b] : lines) {
+        for (const math::Vec3& p : {a, b}) {
+            CHECK(std::abs(p.x - 10.0f) == doctest::Approx(1.0f));
+            CHECK(std::abs(p.y) == doctest::Approx(2.0f));
+            CHECK(std::abs(p.z) == doctest::Approx(3.0f));
+        }
+    }
+    v.shape = procgen::ProceduralVolumeShape::Sphere;
+    lines.clear();
+    CHECK(procgen::procedural_volume_outline(v, at, lines, 16) == 48);
+    for (const auto& [a, b] : lines) {
+        const math::Vec3 q{(a.x - 10.0f) / 1.0f, a.y / 2.0f, a.z / 3.0f};
+        CHECK(q.x * q.x + q.y * q.y + q.z * q.z == doctest::Approx(1.0f).epsilon(1e-4));
+    }
+    // Each ellipse closes on itself.
+    CHECK(lines[15].second.x == doctest::Approx(lines[0].first.x));
+    CHECK(lines[15].second.y == doctest::Approx(lines[0].first.y));
+    CHECK(lines[15].second.z == doctest::Approx(lines[0].first.z));
+    v.size = {0, 1, 1};
+    CHECK(procgen::procedural_volume_outline(v, at, lines) == 0);
+    v.size = {std::numeric_limits<float>::quiet_NaN(), 1, 1};
+    CHECK(procgen::procedural_volume_outline(v, at, lines) == 0);
+}

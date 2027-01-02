@@ -330,6 +330,36 @@ std::uint64_t volume_revision(scene::Scene& scene, const std::span<const std::st
 } // namespace
 
 std::uint64_t scene_volume_revision(scene::Scene& scene) { return volume_revision(scene, nullptr); }
+
+std::size_t procedural_volume_outline(const ProceduralVolumeComponent& volume, const math::Mat4& world,
+                                      std::vector<std::pair<math::Vec3, math::Vec3>>& out, int segments) {
+    const math::Vec3 h = volume.size * 0.5f;
+    if (!std::isfinite(h.x) || !std::isfinite(h.y) || !std::isfinite(h.z) || h.x <= 0 || h.y <= 0 || h.z <= 0) return 0;
+    const std::size_t before = out.size();
+    if (volume.shape == ProceduralVolumeShape::Box) {
+        math::Vec3 c[8];
+        for (int i = 0; i < 8; ++i)
+            c[i] = world.transform_point({(i & 1) ? h.x : -h.x, (i & 2) ? h.y : -h.y, (i & 4) ? h.z : -h.z});
+        static constexpr int kEdges[12][2] = {{0, 1}, {2, 3}, {4, 5}, {6, 7}, {0, 2}, {1, 3},
+                                              {4, 6}, {5, 7}, {0, 4}, {1, 5}, {2, 6}, {3, 7}};
+        for (const auto& e : kEdges)
+            out.emplace_back(c[e[0]], c[e[1]]);
+        return out.size() - before;
+    }
+    const int n = std::clamp(segments, 3, 1024);
+    const auto point = [&](int axis, int i) {
+        const float a = 6.2831853f * static_cast<float>(i % n) / static_cast<float>(n);
+        const float u = std::cos(a), v = std::sin(a);
+        const math::Vec3 local = axis == 0   ? math::Vec3{0, u * h.y, v * h.z}
+                                 : axis == 1 ? math::Vec3{u * h.x, 0, v * h.z}
+                                             : math::Vec3{u * h.x, v * h.y, 0};
+        return world.transform_point(local);
+    };
+    for (int axis = 0; axis < 3; ++axis)
+        for (int i = 0; i < n; ++i)
+            out.emplace_back(point(axis, i), point(axis, i + 1));
+    return out.size() - before;
+}
 std::uint64_t scene_volume_revision(scene::Scene& scene, std::span<const std::string> names) {
     return volume_revision(scene, &names);
 }
