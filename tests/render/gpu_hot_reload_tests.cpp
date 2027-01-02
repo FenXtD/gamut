@@ -128,6 +128,12 @@ TEST_CASE("hot reload: textures swap in place, broken saves keep the old version
     CHECK(contains(r.anim_controllers, "player.vanim"));
     CHECK(r.restart_needed.empty());
     CHECK(contains(r.lines(), "reloaded animation controller player.vanim"));
+    // Procedural graphs are reported so hosts rebuild the points of the components using them (ADR-2686).
+    write_text(project / "assets" / "rocks.vpcg", R"({"domain": "procedural", "nodes": []})", 9);
+    r = reloader.check();
+    CHECK(contains(r.procedural_graphs, "rocks.vpcg"));
+    CHECK(r.restart_needed.empty());
+    CHECK(contains(r.lines(), "reloaded procedural graph rocks.vpcg"));
 
     // New files get metadata and are imported; poll() rate-limits scans.
     const auto scans = reloader.scans();

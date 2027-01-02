@@ -233,6 +233,7 @@ TEST_CASE("editor: procedural graphs are created, opened with their own nodes an
     const auto* rec = ed.assets()->find(*id);
     REQUIRE(rec);
     CHECK(rec->path == "world/ProceduralGraph.vpcg");
+    CHECK(rec->kind == assets::AssetKind::ProceduralGraph); // ADR-2686
     REQUIRE(ed.open_graph_editor(*id).ok());
     CHECK(ed.editing_graph().domain == graph::GraphDomain::Procedural);
     CHECK(ed.graph_diagnostics().empty());

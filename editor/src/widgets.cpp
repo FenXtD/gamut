@@ -750,6 +750,8 @@ Icon icon_for(assets::AssetKind kind) noexcept {
         return Icon::Graph;
     case K::Groom:
         return Icon::Model; // strand hair on a surface (ADR-1929)
+    case K::ProceduralGraph:
+        return Icon::Graph; // node graph of point operations (ADR-2686)
     case K::Unknown:
         break;
     }
@@ -768,6 +770,7 @@ ImVec4 tint_for(assets::AssetKind kind) noexcept {
     case K::Sequence:
     case K::AnimController:
     case K::Dialogue:
+    case K::ProceduralGraph:
         return tk::kSuccess;
     case K::Material:
     case K::Shader:

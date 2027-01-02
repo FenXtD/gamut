@@ -35,6 +35,8 @@ std::vector<std::string> HotReloadReport::lines() const {
     for (const auto& m : sequences) out.push_back("reloaded sequence " + m);
     for (const auto& m : anim_controllers) out.push_back("reloaded animation controller " + m);
     for (const auto& m : grooms) out.push_back("reloaded groom " + m);
+    for (const auto& m : procedural_graphs)
+        out.push_back("reloaded procedural graph " + m);
     for (const auto& r : restart_needed) out.push_back(r + " changed; restart to see it");
     return out;
 }
@@ -134,6 +136,8 @@ HotReloadReport AssetHotReloader::check() {
             report.anim_controllers.push_back(path);
         } else if (kind == assets::AssetKind::Groom) {
             report.grooms.push_back(path); // ADR-1930
+        } else if (kind == assets::AssetKind::ProceduralGraph) {
+            report.procedural_graphs.push_back(path); // ADR-2686
         } else if (kind == assets::AssetKind::Texture || kind == assets::AssetKind::Model) {
             continue; // handled above (or a dependency of a model that was re-imported)
         } else if (ext == ".bin") {

@@ -216,6 +216,8 @@ const char* to_string(AssetKind kind) noexcept {
     case AssetKind::DataTable: return "data_table";
     case AssetKind::Curve: return "curve";
     case AssetKind::Groom: return "groom";
+    case AssetKind::ProceduralGraph:
+        return "procedural_graph";
     default: return "unknown";
     }
 }

@@ -344,6 +344,9 @@ TEST_CASE("assets: database metas, stable UUIDs, incremental cooking and depende
     CHECK(std::string(to_string(AssetKind::Curve)) == "curve");
     CHECK(kind_for_extension(".vgroom") == AssetKind::Groom); // ADR-1929
     CHECK(std::string(to_string(AssetKind::Groom)) == "groom");
+    CHECK(kind_for_extension(".vpcg") == AssetKind::ProceduralGraph); // ADR-2686
+    CHECK(kind_for_extension(".VPCG") == AssetKind::ProceduralGraph);
+    CHECK(std::string(to_string(AssetKind::ProceduralGraph)) == "procedural_graph");
     const Uuid wall_id = wall->uuid, model_id = model->uuid;
 
     jobs::JobSystem js(2);

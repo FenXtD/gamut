@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "gamut/groom/component.hpp"
+#include "gamut/graph/procedural_graph.hpp"
 #include "gamut/player/export.hpp"
 #include "gamut/player/bundle.hpp"
 #include "gamut/render/image.hpp"
@@ -527,6 +528,25 @@ Result<ExportReport> export_game(const ExportOptions& o) {
         auto text = fs::read_text((*db)->source_path(r));
         if (!text) errors.push_back(std::format("{}: {}", r.path, text.error().message));
         else if (auto g = groom::parse_groom(*text); !g) errors.push_back(std::format("{}: {}", r.path, g.error().message));
+    }
+
+    // Procedural graphs: every one must parse and validate (ADR-2686).
+    for (const assets::AssetRecord& r : (*db)->records()) {
+        if (r.kind != assets::AssetKind::ProceduralGraph) continue;
+        auto text = fs::read_text((*db)->source_path(r));
+        if (!text) {
+            errors.push_back(std::format("{}: {}", r.path, text.error().message));
+            continue;
+        }
+        auto g = graph::parse_graph(*text);
+        if (!g) {
+            errors.push_back(std::format("{}: {}", r.path, g.error().message));
+            continue;
+        }
+        g->domain = graph::GraphDomain::Procedural;
+        for (const graph::GraphDiagnostic& d : graph::validate_procedural_graph(*g))
+            if (d.severity == graph::GraphDiagnostic::Severity::Error)
+                errors.push_back(std::format("{}: {}", r.path, d.message));
     }
 
     // Dialogue screenplays: every one must compile (ADR-0351).

@@ -542,6 +542,7 @@ std::size_t Editor::apply_asset_changes(const runtime::HotReloadReport& changes)
         if (cache_) cache_->clear();
     }
     if (!changes.grooms.empty()) hair_cache_.valid = false; // the Hair panel's cost reads the file
+    if (!changes.procedural_graphs.empty() && procedural_graphs_) procedural_graphs_->reload(); // ADR-2686
     runtime::AssetHotReloader::apply(changes, cache_.get(), play_animation_.get(), tilemaps_.get(), terrains_.get(),
                                      play_physics_.get());
     for (const auto& uuid : changes.reimported) collider_meshes_.invalidate(uuid);

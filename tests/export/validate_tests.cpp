@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Project validation library (gamut/player/validate.hpp), the code behind `gamut check` and the
 // editor's Problems panel: structured diagnostics with severity, category, path, entity and fix.
+#include "gamut/graph/procedural_graph.hpp"
 #include "gamut/gameplay/gameplay.hpp"
 #include "doctest.h"
 #include "gamut/core/cvar.hpp"
@@ -607,6 +608,37 @@ TEST_CASE("validate: curve assets must parse (ADR-1158)") {
     CHECK(bad->severity == player::Severity::Error);
     CHECK_FALSE(find(*r, "curves/ok.vcurve"));
     CHECK(std::string(player::to_string(player::Category::Curve)) == "curve");
+}
+
+TEST_CASE("validate: procedural graphs must parse and have no errors (ADR-2686)") {
+    TempDir tmp("gamut_validate_pcg");
+    const fs::Path dir = tmp.path / "game";
+    auto created = project::Project::create(dir, "Scatter", "3d");
+    REQUIRE(created.ok());
+    const fs::Path assets = dir / "assets";
+    REQUIRE(
+        fs::write_text_atomic(assets / "world" / "ok.vpcg", graph::serialize_graph(graph::starter_procedural_graph()))
+            .ok());
+    REQUIRE(fs::write_text_atomic(assets / "world" / "torn.vpcg", "{\"nodes\": [").ok());
+    graph::ScriptGraph g;
+    g.domain = graph::GraphDomain::Procedural;
+    const std::uint32_t fill = g.add_node("pcg.volume_sample"); // no volume named
+    const std::uint32_t out = g.add_node(std::string(graph::kProceduralOutputNode));
+    REQUIRE(g.connect(fill, "points", out, "points"));
+    REQUIRE(fs::write_text_atomic(assets / "world" / "unnamed.vpcg", graph::serialize_graph(g)).ok());
+    auto r = player::validate_project(*created);
+    REQUIRE(r.ok());
+    for (const auto& d : r->diagnostics)
+        MESSAGE(d.line());
+    CHECK_FALSE(find(*r, "world/ok.vpcg"));
+    const auto* torn = find(*r, "world/torn.vpcg: ");
+    REQUIRE(torn);
+    CHECK(torn->category == player::Category::ProceduralGraph);
+    CHECK(torn->severity == player::Severity::Error);
+    const auto* unnamed = find(*r, "world/unnamed.vpcg: name the volume entity to use");
+    REQUIRE(unnamed);
+    CHECK(unnamed->category == player::Category::ProceduralGraph);
+    CHECK(std::string(player::to_string(player::Category::ProceduralGraph)) == "procedural graph");
 }
 
 TEST_CASE("validate: scripts that name deprecated API symbols are warnings with the line (ADR-1192)") {

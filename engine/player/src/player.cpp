@@ -1259,7 +1259,13 @@ Result<PlayerReport> run(const PlayerOptions& o) {
                 for (const auto& t : changes.behavior_trees) ai_system.reload(t);
                 for (const auto& q : changes.sequences) sequencer_system.reload(q);
                 if (!changes.string_tables.empty()) (void)(*scripts)->reload_localization();
-                report.assets_reloaded += changes.reimported.size() + changes.audio.size() + changes.prefabs.size() + changes.materials.size() + changes.shaders.size() + changes.sprite_sheets.size() + changes.tilesets.size() + changes.terrains.size() + changes.behavior_trees.size() + changes.sequences.size() + changes.string_tables.size() + changes.anim_controllers.size();
+                if (!changes.procedural_graphs.empty()) procedural_graphs.reload(); // ADR-2686
+                report.assets_reloaded += changes.reimported.size() + changes.audio.size() + changes.prefabs.size() +
+                                          changes.materials.size() + changes.shaders.size() +
+                                          changes.sprite_sheets.size() + changes.tilesets.size() +
+                                          changes.terrains.size() + changes.behavior_trees.size() +
+                                          changes.sequences.size() + changes.string_tables.size() +
+                                          changes.anim_controllers.size() + changes.procedural_graphs.size();
             }
         }
         if (dynamic_resolution && (!background_pacing || activity.visible())) { // hidden frames render nothing

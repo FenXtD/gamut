@@ -42,7 +42,7 @@ struct SizeAudit {
     std::size_t unused{0};
     std::size_t not_imported{0};
     // Packed bytes and asset count per AssetKind (indexed by the enum value).
-    static constexpr std::size_t kKinds = static_cast<std::size_t>(AssetKind::Groom) + 1;
+    static constexpr std::size_t kKinds = static_cast<std::size_t>(AssetKind::ProceduralGraph) + 1;
     std::array<std::uint64_t, kKinds> kind_bytes{};
     std::array<std::size_t, kKinds> kind_count{};
 };

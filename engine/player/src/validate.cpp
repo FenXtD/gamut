@@ -2,6 +2,7 @@
 // Project validation (`gamut check`, the editor's Problems panel). Moved from tools/cli so the
 // messages, order and counts stay exactly what `gamut check` has always printed.
 #include "gamut/groom/component.hpp"
+#include "gamut/graph/procedural_graph.hpp"
 #include "gamut/player/validate.hpp"
 #include "gamut/plugin/plugin.hpp"
 #include "gamut/ai/ai.hpp"
@@ -61,7 +62,9 @@ std::string_view to_string(Category c) noexcept {
         case Category::DataTable: return "data table";
         case Category::Curve: return "curve";
         case Category::Groom: return "groom";
-    }
+        case Category::ProceduralGraph:
+            return "procedural graph";
+        }
     return "unknown";
 }
 
@@ -323,6 +326,25 @@ Result<ValidationReport> validate_project(const project::Project& proj) {
         auto text = fs::read_text((*db)->source_path(r));
         auto g = text ? groom::parse_groom(*text) : Result<groom::Groom>(std::move(text).error());
         if (!g) sink.error(Category::Groom, r.path, r.path + ": " + g.error().message, "Write the groom again (for example with gamut mimic --groom).").asset = r.uuid;
+    }
+
+    // Procedural graphs (ADR-2686): each must parse and have no errors (what the Graph Editor lists).
+    for (const assets::AssetRecord& r : (*db)->records()) {
+        if (r.kind != assets::AssetKind::ProceduralGraph) continue;
+        auto text = fs::read_text((*db)->source_path(r));
+        auto g = text ? graph::parse_graph(*text) : Result<graph::ScriptGraph>(std::move(text).error());
+        if (!g) {
+            sink.error(Category::ProceduralGraph, r.path, r.path + ": " + g.error().message,
+                       "Fix the file, or open it in the Graph Editor and save it again.")
+                .asset = r.uuid;
+            continue;
+        }
+        g->domain = graph::GraphDomain::Procedural;
+        for (const graph::GraphDiagnostic& d : graph::validate_procedural_graph(*g))
+            if (d.severity == graph::GraphDiagnostic::Severity::Error)
+                sink.error(Category::ProceduralGraph, r.path, std::format("{}: {}", r.path, d.message),
+                           "Open the graph in the Graph Editor; the node is marked there.")
+                    .asset = r.uuid;
     }
 
     // Dialogue screenplays: each must compile; unreachable sections are warnings.

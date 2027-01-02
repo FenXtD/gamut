@@ -67,6 +67,8 @@ kit::Icon category_icon(Category c) {
     case Category::Curve:
     case Category::Groom:
         return kit::Icon::File;
+    case Category::ProceduralGraph:
+        return kit::Icon::Graph;
     }
     return kit::Icon::File;
 }
@@ -76,7 +78,7 @@ std::string go_to_label(const Diagnostic& d) {
     if ((!d.entity_uuid.is_nil() || !d.entity_name.empty()) && d.path.ends_with(project::kSceneExtension))
         return "Select entity";
     if (d.category == Category::Material && !d.asset.is_nil()) return "Open material";
-    if (d.path.ends_with(".vgraph") || d.path.ends_with(".vmatgraph")) return "Open graph";
+    if (d.path.ends_with(".vgraph") || d.path.ends_with(".vmatgraph") || d.path.ends_with(".vpcg")) return "Open graph";
     if (d.category == Category::Sequence && !d.path.empty()) return "Open sequence";
     if (d.category == Category::Scene && d.path.ends_with(project::kSceneExtension)) return "Open scene";
     if (d.path.ends_with(".luau") || d.path.ends_with(".lua")) return "Open script";

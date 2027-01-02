@@ -511,15 +511,16 @@ bool field_edit(const scene::FieldInfo& f, void* comp, assets::AssetDatabase* db
         }
         changed = ImGui::InputText(kit::prop(label), &str);
         // Asset-path fields accept a drop from the asset table when the kind matches the hint.
-        const assets::AssetKind want = f.hint == "audio"           ? assets::AssetKind::Audio
-                                       : f.hint == "sequence"      ? assets::AssetKind::Sequence
-                                       : f.hint == "behavior_tree" ? assets::AssetKind::BehaviorTree
-                                       : f.hint == "anim_controller" ? assets::AssetKind::AnimController
-                                       : f.hint == "dialogue"      ? assets::AssetKind::Dialogue
-                                       : f.hint == "data_table"    ? assets::AssetKind::DataTable
-                                       : f.hint == "curve"         ? assets::AssetKind::Curve
-                                       : f.hint == "groom"         ? assets::AssetKind::Groom
-                                                                   : assets::AssetKind::Unknown;
+        const assets::AssetKind want = f.hint == "audio"              ? assets::AssetKind::Audio
+                                       : f.hint == "sequence"         ? assets::AssetKind::Sequence
+                                       : f.hint == "behavior_tree"    ? assets::AssetKind::BehaviorTree
+                                       : f.hint == "anim_controller"  ? assets::AssetKind::AnimController
+                                       : f.hint == "dialogue"         ? assets::AssetKind::Dialogue
+                                       : f.hint == "data_table"       ? assets::AssetKind::DataTable
+                                       : f.hint == "curve"            ? assets::AssetKind::Curve
+                                       : f.hint == "groom"            ? assets::AssetKind::Groom
+                                       : f.hint == "procedural_graph" ? assets::AssetKind::ProceduralGraph
+                                                                      : assets::AssetKind::Unknown;
         if (want != assets::AssetKind::Unknown && ImGui::BeginDragDropTarget()) {
             if (const ImGuiPayload* p = ImGui::AcceptDragDropPayload(kAssetPayload)) {
                 Uuid id;

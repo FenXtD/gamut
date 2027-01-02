@@ -29,7 +29,29 @@ namespace gamut::assets {
 // (mobile export profile, ADR-0149).
 inline constexpr std::uint32_t kCookedFormatVersion = 21; // 21: model material blend mode (ADR-2413); 20: material expression wrinkle maps (ADR-1381); 19: pose-corrective networks (ADR-1378); 18: mesh virtual geometry (ADR-0702); 17: clip loop flag (ADR-0588); 7: morph targets, weight channels; 8: material occlusion; 10: node lights and cameras; 11: clear coat; 12: corrective shapes; 13: sheen; 14: anisotropy; 15: subsurface; 16: skin subsurface profile
 
-enum class AssetKind : std::uint8_t { Unknown = 0, Texture = 1, Model = 2, Scene = 3, Script = 4, Audio = 5, Prefab = 6, Material = 7, Shader = 8, SpriteSheet = 9, Tileset = 10, Terrain = 11, BehaviorTree = 12, Sequence = 13, StringTable = 14, AnimController = 15, Dialogue = 16, DataTable = 17, Curve = 18, Groom = 19 };
+enum class AssetKind : std::uint8_t {
+    Unknown = 0,
+    Texture = 1,
+    Model = 2,
+    Scene = 3,
+    Script = 4,
+    Audio = 5,
+    Prefab = 6,
+    Material = 7,
+    Shader = 8,
+    SpriteSheet = 9,
+    Tileset = 10,
+    Terrain = 11,
+    BehaviorTree = 12,
+    Sequence = 13,
+    StringTable = 14,
+    AnimController = 15,
+    Dialogue = 16,
+    DataTable = 17,
+    Curve = 18,
+    Groom = 19,
+    ProceduralGraph = 20
+};
 [[nodiscard]] const char* to_string(AssetKind kind) noexcept;
 
 struct CookedTexture {

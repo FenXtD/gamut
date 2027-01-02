@@ -34,24 +34,25 @@ enum class Severity : std::uint8_t { Error, Warning };
 // What kind of thing a diagnostic is about. `Entity` problems come from a scene or prefab and
 // carry `entity_name` / `entity_uuid`.
 enum class Category : std::uint8_t {
-    Project,        // gamut.project (input actions)
-    Script,         // .luau / .vgraph
-    Material,       // .vmat
-    Shader,         // surface shaders
+    Project,  // gamut.project (input actions)
+    Script,   // .luau / .vgraph
+    Material, // .vmat
+    Shader,   // surface shaders
     SpriteSheet,
     Tileset,
     Terrain,
     BehaviorTree,
     Sequence,
-    AnimController, // .vanim
-    Prefab,         // the prefab file itself does not load
-    Scene,          // the scene file itself does not load
-    Entity,         // a component on an entity in a scene or prefab
-    Localization,   // .vstrings string tables and the keys scenes and scripts use (ADR-0301)
-    Dialogue,       // .vdlg screenplays (ADR-0351)
-    DataTable,      // .vtable data tables (ADR-1153)
-    Curve,          // .vcurve curve assets (ADR-1158)
-    Groom,          // .vgroom strand grooms (ADR-1929)
+    AnimController,  // .vanim
+    Prefab,          // the prefab file itself does not load
+    Scene,           // the scene file itself does not load
+    Entity,          // a component on an entity in a scene or prefab
+    Localization,    // .vstrings string tables and the keys scenes and scripts use (ADR-0301)
+    Dialogue,        // .vdlg screenplays (ADR-0351)
+    DataTable,       // .vtable data tables (ADR-1153)
+    Curve,           // .vcurve curve assets (ADR-1158)
+    Groom,           // .vgroom strand grooms (ADR-1929)
+    ProceduralGraph, // .vpcg procedural graphs (ADR-2686)
 };
 
 [[nodiscard]] std::string_view to_string(Severity s) noexcept;   // "error", "warning"

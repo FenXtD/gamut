@@ -22,6 +22,8 @@
 //                                                  (a compile error is logged, built-in PBR used)
 //   - grooms (.vgroom)                             reported in `grooms`; apply() rebinds the Groom
 //                                                  components drawing them (ADR-1930)
+//   - procedural graphs (.vpcg)                    reported in `procedural_graphs`; hosts call
+//                                                  ProceduralGraphSystem::reload (ADR-2686)
 //   - scenes, fonts, other files                   `restart_needed`: picked up on the next start
 //   - built-in shaders and engine code             built into the engine; never hot-reloaded
 // A failed re-import keeps the previous cooked data (and GPU resources) in use and is reported
@@ -57,6 +59,8 @@ struct HotReloadReport {
     std::vector<std::string> sequences;      // changed .vseq timelines (SequencerSystem::reload keeps the playhead)
     std::vector<std::string> anim_controllers; // changed .vanim state machines (apply() reloads them)
     std::vector<std::string> grooms;         // changed .vgroom grooms (apply() rebinds their components)
+    std::vector<std::string>
+        procedural_graphs; // changed .vpcg graphs (ProceduralGraphSystem::reload rebuilds their points)
     std::vector<std::string> restart_needed; // files whose changes appear on the next start
     [[nodiscard]] bool empty() const noexcept { return changed.empty(); }
     // One human-readable line per event, for logs and editor notifications.

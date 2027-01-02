@@ -78,6 +78,8 @@ const char* Editor::asset_kind_label(assets::AssetKind kind) noexcept {
         return "Curve";
     case assets::AssetKind::Groom:
         return "Groom";
+    case assets::AssetKind::ProceduralGraph:
+        return "Procedural Graph";
     default:
         return "Other";
     }
