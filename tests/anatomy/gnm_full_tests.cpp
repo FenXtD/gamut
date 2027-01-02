@@ -39,7 +39,7 @@ struct FullReference {
 };
 
 const FullReference& full_reference() {
-    static const FullReference r = [] {
+    static const FullReference cached = [] {
         std::ifstream f(std::string(GAMUT_SOURCE_DIR) + "/tests/data/anatomy/gnm_head_full_reference.bin", std::ios::binary);
         REQUIRE(f.good());
         const std::vector<char> b((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
@@ -91,7 +91,7 @@ const FullReference& full_reference() {
         REQUIRE(at == b.size());
         return r;
     }();
-    return r;
+    return cached;
 }
 
 double rms(std::span<const Vec3> a, std::span<const Vec3> b) {
@@ -365,8 +365,8 @@ TEST_CASE("gnm full: anatomy checks on the neutral head and at the expression ex
             CAPTURE(name);
             CHECK(r.degenerate_triangles == 0);
             std::size_t expected = 0;
-            for (const auto& [n, c] : upstream_folds)
-                if (n == name) expected = c;
+            for (const auto& [fold, c] : upstream_folds)
+                if (fold == name) expected = c;
             if (which == 0) CHECK(r.flipped_triangles == expected);
             else CHECK(r.flipped_triangles < 60); // GNM's creases deepen on extreme heads (measured up to 50)
             folds += r.flipped_triangles;

@@ -46,16 +46,17 @@ Measured with `gnm.shape` (GNM commit aa3c115, weights from huggingface.co/googl
    bounded least-squares PCA -> FACS fit on GNM's expression mask with a reported residual. One rig
    (FACS) remains the single source of truth.
 3. Semantic control. No population-aware sampling (Random GNM head drew independent normals).
-   Closed in the engine by ADR-2630 (`sample_identity`, `sample_expression`); the Studio card still
-   uses the old random draw (next slice).
+   Closed in the engine by ADR-2630 (`sample_identity`, `sample_expression`) and in the Studio's
+   GNM card (sex, population and seed; Phase D).
 4. Symmetry. No mirror or symmetrise for GNM identities; GNM's identity basis is not closed under
    mirroring (per-component residual 15 % mean, 52 % worst), so a mirror needs a least-squares
    operator, not an index swap. Closed by ADR-2630.
 5. Anatomy validation. No automated checks of GNM geometry under expression. ADR-2630 adds
    `check_anatomy` and tests every FACS shape on two heads; findings below.
 6. Capture and retargeting. Live Link Face only; no GNM Prediction, MediaPipe, recording, takes or
-   calibration. Open (later slices: provider architecture with out-of-process inference, recording
-   into the animation timeline).
+   calibration. Partly closed by ADR-2632: GNM Prediction runs out of process and its tracks solve
+   onto the FACS and ARKit rigs with filtering, tracking-loss handling and a consensus identity.
+   Open: live capture in the Studio, MediaPipe, calibration UI, recording into the timeline.
 7. Studio authoring. No facial animation workspace, timeline, expression library or capture UI.
    Open (later slices).
 
@@ -89,16 +90,31 @@ Timings from `gnm full: timings` (single thread, not asserted): `evaluate` 2.5 m
 components, 3.9 ms with 253; `generate` 5.1 ms; `sample_identity` 0.04 ms; `sample_expression`
 0.47 ms; `check_anatomy` 4.1 ms.
 
+## 5b. Capture findings (ADR-2632)
+
+From `gamut_anatomy_tests -tc="gnm capture*"` on a real GMR take (90 frames of GNM's synthetic
+sample clip `set_01`, all tracked):
+
+| Check | Result |
+|---|---|
+| GMR ViT-Large + GLR EDGE_XXS on CPU (2 vCPU, shared with a compile) | 6.1 s per frame (offline only) |
+| PCA -> FACS residual | mean 1.44 mm, max 2.28 mm RMS over GNM's expression mask |
+| FACS -> ARKit residual | mean 0.48 mm, max 1.65 mm |
+| ARKit jitter, RMS second difference per frame | 0.101 raw, 0.046 after One Euro |
+| GMR per-frame identity | std 1.94 against mean magnitude 3.34: one consensus identity per take |
+| Solve cost | 1.2 ms per frame |
+
 ## 6. Programme
 
 Each phase lands on `main` with its own tests before the next starts.
 
 - A-C (ADR-2630, done): full identity, sampler, PCA <-> FACS, landmarks, groups, mirror, anatomy checks.
-- D: Studio GNM card: semantic sampling by gender and ethnicity with seeds, region-grouped
-  components, mirror and symmetrise.
-- E: capture provider architecture: a capture track format and provider interface; Live Link Face
-  moved onto it; an out-of-process GNM Prediction / MediaPipe tool writing tracks, with PCA -> FACS
-  conversion, temporal filtering and tracking-loss handling in C++.
+- D (done): Studio GNM card: semantic sampling by sex and population with seeds, region-grouped
+  components, mirror and symmetrise; GNM values range -20 .. 20 (`mimic::kGnmLimit`).
+- E (ADR-2632, offline part done): the `gamut.gnm_capture` track format, the out-of-process GNM
+  Prediction tool, PCA -> FACS -> ARKit solving with gaze from the eye joints, One Euro filtering,
+  tracking-loss hold and fade, consensus identity. Still open: a live provider panel in the Studio,
+  MediaPipe as a lighter provider, and Live Link Face on the same provider interface.
 - F: facial animation workspace: expression timeline with per-channel curves, layers and takes,
   recording from live capture, non-destructive editing, GLB morph-animation export.
 - G: retargeting and calibration (neutral capture, per-channel gain and offset).

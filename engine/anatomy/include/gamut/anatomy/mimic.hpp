@@ -38,6 +38,10 @@ inline constexpr std::size_t kFacsCount = 72;
 // then the HEAD variant's head_113..169 and teeth_010..079), carried onto MIMIC's head. See Params::gnm.
 // Saved by name, so files written with the 126-component OpenXR set load unchanged.
 inline constexpr std::size_t kGnmIdentityCount = 253;
+// The range GNM values are kept to (standard deviations). GNM's semantic sampler reaches about 8.3
+// on head components and 18 on eye and teeth ones (500 draws, ADR-2630), so the old +-5 would have
+// clipped sampled heads; beyond +-20 the linear model gives no plausible head.
+inline constexpr float kGnmLimit = 20.0f;
 // The skin shapes behind facs() and so expressions() (ADR-1362). Mhr: MHR's FACS basis. Gnm: GNM
 // v4.0's expression shapes on the same FACS names (tongueWide, which GNM lacks, stays MHR's); the
 // eye, mouth interior, lash, brow and beard passes run on either.

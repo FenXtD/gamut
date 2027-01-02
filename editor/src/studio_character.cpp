@@ -12,6 +12,7 @@
 #include "widgets.hpp"
 
 #include "gamut/anatomy/anatomy.hpp"
+#include "gamut/anatomy/gnm_head.hpp"
 #include "gamut/anatomy/mimic.hpp"
 #include "gamut/anatomy/mimic_fit.hpp"
 #include "gamut/assets/model_file.hpp"
@@ -36,6 +37,7 @@
 #include <future>
 #include <memory>
 #include <optional>
+#include <span>
 #include <random>
 #include <string>
 #include <vector>
@@ -81,7 +83,10 @@ struct CreatorState {
     anatomy::BodyParams params;
     std::string name{"Hero"};
     std::string filter;
-    std::uint32_t gnm_rolls{0}; // Random GNM head clicks (ADR-1361)
+    // GNM head card (ADR-1361, ADR-2630): the semantic sampler's population and seed.
+    int gnm_gender{0};        // 0 either, 1 female, 2 male
+    int gnm_ethnicity{0};     // 0 any, then gnm::Ethnicity + 1
+    std::uint64_t gnm_seed{1}; // the next Sample GNM head draw
     bool face_sides{false};      // Face card shows the per-side rows (ADR-1363)
     bool brow_sides{false};      // Brows card shows the per-side rows (ADR-1365)
     // Blend wheel (ADR-1568): the base the handles blend away from, up to three corner designs
@@ -162,6 +167,7 @@ bool param_row(anatomy::BodyParams& p, const anatomy::ParamInfo& info) {
 }
 
 namespace mimic = anatomy::mimic;
+namespace gnm = anatomy::gnm;
 
 // Every face feature region (the Caricature tool's scope, ADR-1568).
 const mimic::FeatureMask kAllFace = [] {
@@ -714,35 +720,91 @@ bool mimic_controls(CreatorState& s) {
                 committed = true;
             }
             kit::tooltip("Drive the face with Google GNM's 68 expression shapes carried onto this head (tongue stays MIMIC's)");
-            if (ImGui::Button("Random GNM head")) {
-                // A deterministic draw per click: each head component ~ N(0, 0.8^2), clamped to 2.5 sd.
-                std::uint64_t st = 0x9E3779B97F4A7C15ull * (std::uint64_t(s.gnm_rolls++) + 1);
-                const auto next = [&] {
-                    std::uint64_t z = (st += 0x9E3779B97F4A7C15ull);
-                    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
-                    z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
-                    return double((z ^ (z >> 31)) >> 11) * (1.0 / 9007199254740992.0);
-                };
-                for (std::size_t i = 0; i < d.raw.gnm.size() && i < names.size(); ++i) {
-                    if (!names[i].starts_with("head")) continue;
-                    const double u = 1.0 - next(), v = next();
-                    const double z = std::sqrt(-2.0 * std::log(u)) * std::cos(6.283185307179586 * v);
-                    d.raw.gnm[i] = float(std::clamp(z * 0.8, -2.5, 2.5));
+            // ADR-2630: GNM's semantic sampler (its conditional decoder, run in C++) draws all 253
+            // components for a population; the seed makes each head reproducible.
+            kit::begin_props();
+            static constexpr const char* kGender[] = {"Either", "Female", "Male"};
+            static constexpr const char* kEthnicity[] = {"Any", "Middle Eastern", "Asian", "White", "Black"};
+            ImGui::Combo(kit::prop("Sex"), &s.gnm_gender, kGender, 3);
+            kit::tooltip("GNM's sampler condition; Either weighs both equally");
+            ImGui::Combo(kit::prop("Population"), &s.gnm_ethnicity, kEthnicity, 5);
+            kit::tooltip("GNM's four training groups; Any weighs them equally. GNM's scans are mostly adult North "
+                         "American and European cohorts, so other populations are less well covered");
+            ImGui::InputScalar(kit::prop("Seed"), ImGuiDataType_U64, &s.gnm_seed);
+            kit::tooltip("The same seed and population give the same head on every machine");
+            kit::end_props();
+            if (ImGui::Button("Sample GNM head")) {
+                gnm::IdentityCondition cond;
+                if (s.gnm_gender > 0) cond.gender = {s.gnm_gender == 1 ? 1.0f : 0.0f, s.gnm_gender == 2 ? 1.0f : 0.0f};
+                if (s.gnm_ethnicity > 0) {
+                    cond.ethnicity = {};
+                    cond.ethnicity[std::size_t(s.gnm_ethnicity - 1)] = 1.0f;
                 }
+                const std::vector<float> id = gnm::sample_identity(cond, s.gnm_seed++);
+                for (std::size_t i = 0; i < d.raw.gnm.size() && i < id.size(); ++i)
+                    d.raw.gnm[i] = std::clamp(id[i], -mimic::kGnmLimit, mimic::kGnmLimit);
                 committed = true;
             }
-            kit::tooltip("Draws a new head shape from GNM's population");
+            kit::tooltip("Draws a head from GNM's semantic sampler for this population, then moves to the next seed");
+            ImGui::SameLine();
+            if (ImGui::Button("Mirror##gnm")) {
+                const std::vector<float> m = gnm::mirror_identity(std::span<const float>(d.raw.gnm));
+                for (std::size_t i = 0; i < d.raw.gnm.size() && i < m.size(); ++i) d.raw.gnm[i] = m[i];
+                committed = true;
+            }
+            kit::tooltip("Swaps the head's left and right (GNM's components are not mirror pairs, so this is the best "
+                         "least-squares fit to the mirrored shape)");
+            ImGui::SameLine();
+            if (ImGui::Button("Symmetrize##gnm")) {
+                const std::vector<float> m = gnm::symmetrize_identity(std::span<const float>(d.raw.gnm));
+                for (std::size_t i = 0; i < d.raw.gnm.size() && i < m.size(); ++i) d.raw.gnm[i] = m[i];
+                committed = true;
+            }
+            kit::tooltip("Averages the head with its mirror");
             ImGui::SameLine();
             if (ImGui::Button("Reset GNM")) {
                 d.raw.gnm.fill(0.0f);
                 committed = true;
             }
-            kit::begin_props();
-            for (std::size_t i = 0; i < d.raw.gnm.size() && i < names.size(); ++i) {
-                if (!names[i].starts_with("head")) continue; // MIMIC builds its own teeth and eyes (ADR-1361)
-                committed |= float_row(names[i].c_str(), d.raw.gnm[i], -3.0f, 3.0f, 0.0f, "%.2f");
+            // The head components grouped by the face region each moves most (GNM's vertex groups),
+            // largest reach first, so the 170 rows read as Nose, Jaw, Forehead ... rather than a list.
+            struct GnmRegionRows {
+                std::string label;
+                std::vector<std::size_t> rows;
+            };
+            static const std::vector<GnmRegionRows> regions = [&names] {
+                std::vector<GnmRegionRows> out;
+                std::vector<std::pair<float, std::size_t>> order;
+                for (std::size_t i = 0; i < names.size() && i < mimic::kGnmIdentityCount; ++i)
+                    if (names[i].starts_with("head")) order.push_back({gnm::identity_reach(i), i});
+                std::stable_sort(order.begin(), order.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+                for (const auto& [reach, i] : order) {
+                    const auto share = gnm::identity_regions(i);
+                    std::string label = share.empty() ? std::string("Other") : share.front().region;
+                    if (label.ends_with("_region")) label.resize(label.size() - 7);
+                    for (char& c : label) c = c == '_' ? ' ' : c;
+                    if (!label.empty()) label[0] = char(std::toupper(static_cast<unsigned char>(label[0])));
+                    auto it = std::find_if(out.begin(), out.end(), [&](const GnmRegionRows& r) { return r.label == label; });
+                    if (it == out.end()) out.push_back({label, {}}), it = out.end() - 1;
+                    it->rows.push_back(i);
+                }
+                return out;
+            }();
+            for (const GnmRegionRows& r : regions) {
+                int set = 0;
+                for (const std::size_t i : r.rows) set += d.raw.gnm[i] != 0.0f;
+                const std::string head = std::format("{} ({}{})###gnm_region_{}", r.label, r.rows.size(),
+                                                     set ? std::format(", {} set", set) : std::string{}, r.label);
+                if (!ImGui::TreeNode(head.c_str())) continue;
+                kit::begin_props();
+                for (const std::size_t i : r.rows) {
+                    const std::string tip = std::format("{}: up to {:.1f} mm per standard deviation", names[i],
+                                                        gnm::identity_reach(i) * 1e3f);
+                    committed |= float_row(names[i].c_str(), d.raw.gnm[i], -5.0f, 5.0f, 0.0f, "%.2f", tip.c_str());
+                }
+                kit::end_props();
+                ImGui::TreePop();
             }
-            kit::end_props();
         }
     }
     // Eyebrow groom (ADR-0630): strand density, thickness, arch, hair length, head and tail (ADR-1365).

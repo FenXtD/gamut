@@ -601,7 +601,7 @@ TextResult parse_text(std::string_view text) {
             set(r.design.raw.face_side[std::size_t(i)], -0.5f, 0.5f);
         } else if (group == "gnm" && (i = find(gnm_identity_names(), name, [](const std::string& n) { return std::string_view(n); })) >= 0 &&
                    std::size_t(i) < kGnmIdentityCount) {
-            set(r.design.raw.gnm[std::size_t(i)], -5.0f, 5.0f);
+            set(r.design.raw.gnm[std::size_t(i)], -kGnmLimit, kGnmLimit);
         } else if (group == "brow" && (i = brow_control_index(name)) >= 0) {
             const BrowControlInfo& bc = kBrowControls[std::size_t(i)];
             set(r.design.raw.brows.*bc.field, bc.min, bc.max);

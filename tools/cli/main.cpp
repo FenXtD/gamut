@@ -548,7 +548,7 @@ int cmd_body(const std::vector<std::string>& a) {
                           "ADR-1363)")
         .option("genitals", "MIMIC Human anatomical detail (ADR-0790, adults only, off by default), e.g. vulva=1,mons=0.2 "
                             "(see --list --model mimic; ADR-1363)")
-        .option("gnm", "MIMIC Human: Google GNM head identity on the MIMIC head, -5 .. 5 standard deviations, e.g. "
+        .option("gnm", "MIMIC Human: Google GNM head identity on the MIMIC head, -20 .. 20 standard deviations, e.g. "
                        "head_000=2,head_003=-1 (see --list --model mimic; ADR-1361)")
         .option("expressions", "MIMIC Human: where the face's expression shapes come from, mhr (default) or gnm (Google GNM's "
                                "FACS shapes on the MIMIC head; ADR-1362)")
@@ -593,7 +593,7 @@ int cmd_body(const std::vector<std::string>& a) {
         .option("physique", "soft-tissue response for --soft-tissue: amount=1,breast_firmness=0,glute_firmness=0,body_firmness=0,support=0 (ADR-1751)")
         .option("mocap", "retarget a BVH or FBX capture (RGB MoCap, Mixamo, Rokoko, SMPL, Unreal names) into a clip")
         .option("mocap-take", "FBX take (animation stack) for --mocap; empty = the first animated take")
-        .option("face", "add a face capture: Live Link Face CSV or RGB MoCap face TXT")
+        .option("face", "add a face capture: Live Link Face CSV, RGB MoCap face TXT or a GNM capture track (tools/anatomy/face_capture/gnm_capture.py)")
         .option("clip-name", "name of the --mocap / --face clip", "Capture")
         .option("mocap-fps", "resample the capture clip to this rate (0 = the file's)", "0")
         .option("mocap-yaw", "turn the capture about +Y by these degrees before retargeting", "0")
@@ -657,7 +657,7 @@ int cmd_body(const std::vector<std::string>& a) {
                         double(fs.mm), std::string(fs.label).c_str());
         {
             const auto& fit = anatomy::mimic::gnm_fit();
-            std::printf("MIMIC Human GNM head identity (--gnm name=value, -5 .. 5; ADR-1361; %.0f %% of the head matched "
+            std::printf("MIMIC Human GNM head identity (--gnm name=value, -20 .. 20; ADR-1361, ADR-2630; %.0f %% of the head matched "
                         "to GNM within %.1f mm RMS):\n ",
                         double(fit.coverage) * 100.0, double(fit.rms_mm));
             for (const auto& n : anatomy::mimic::gnm_identity_names()) std::printf(" %s", n.c_str());
@@ -974,7 +974,8 @@ int cmd_body(const std::vector<std::string>& a) {
             return error(*e);
         if (auto e = parse("gnm", anatomy::mimic::gnm_identity_names(), [](const std::string& n) { return std::string_view(n); },
                            [&](std::size_t i, const std::string& key, float v) -> std::optional<std::string> {
-                               if (!(v >= -5.0f && v <= 5.0f)) return std::format("GNM value for '{}' must be -5 .. 5", key);
+                               if (!(v >= -anatomy::mimic::kGnmLimit && v <= anatomy::mimic::kGnmLimit))
+                                   return std::format("GNM value for '{}' must be -{} .. {}", key, anatomy::mimic::kGnmLimit, anatomy::mimic::kGnmLimit);
                                if (i < mimic_params.gnm.size()) mimic_params.gnm[i] = v;
                                return std::nullopt;
                            }))

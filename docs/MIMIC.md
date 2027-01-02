@@ -182,7 +182,7 @@ female presets carry -0.5.
 
 `p.gnm` carries Google's GNM v4.0 head space onto MIMIC's head, so its 170 scan-learned skull and
 face components can be combined with MHR's identity and every MIMIC face system.
-Values are in standard deviations (-5 .. 5; -3 .. 3 covers the population), in
+Values are in standard deviations (-20 .. 20, `mimic::kGnmLimit`; -3 .. 3 covers most of the population, and GNM's sampler reaches about 8 on head components), in
 `mimic::gnm_identity_names()` order: the OpenXR variant's `head_000` .. `head_112`, `eyes_000` ..
 `eyes_002` and `teeth_000` .. `teeth_009`, then the HEAD variant's `head_113` .. `head_169` and
 `teeth_010` .. `teeth_079` (253 in all, ADR-2630). This is the full identity GNM's prediction,
@@ -212,10 +212,24 @@ saved but change nothing. Building the correspondence takes about 0.4 s, once pe
 non-zero `gnm` adds about 50 ms to `generate()`.
 
 In `.gbody` the values are `gnm.<name> value` lines (by name, so files from before ADR-2630 load
-unchanged), in the Creator the GNM head card (Random GNM head, Reset GNM and a slider per head component), and on the command line
+unchanged), in the Creator the GNM head card (Sample GNM head from GNM's own semantic identity decoder by sex, population and seed; Mirror and Symmetrize through GNM's least-squares mirror operator; Reset GNM; and a slider per head component, grouped under the face region it moves most), and on the command line
 `gamut body --model mimic --gnm head_000=2,head_004=-1.5` (`gamut body --model mimic --list`
 prints the names and the fit). The design tools treat them as part of the Head feature: `mix()`,
 `inherit()` and `exaggerate()` blend them, and `random()` leaves them at 0.
+
+### GNM capture
+
+A video of a face becomes MIMIC face animation through GNM Prediction (ADR-2632). GNM's own GMR
+and landmark models run outside Gamut, in `tools/anatomy/face_capture/gnm_capture.py` (it needs
+`google-gnm`, `ai-edge-litert`, `opencv-python-headless` and GNM's model files from Hugging Face,
+none of which Gamut links), and write a `gamut.gnm_capture` track. `--face take.gnmcap` and every
+other face import read it: each frame's PCA expression is fitted to the 68 FACS shapes, those to
+the 52 ARKit channels (the eyeLook channels come from the captured eye joints and are kept out of
+the skin fit, so gaze is applied once), channels are One Euro filtered, and frames the tracker
+lost hold the last pose for 0.25 s and then ease to neutral over 0.5 s. `gnm::solve_capture` also
+returns the head and neck rotations relative to a calibrated neutral and one consensus identity
+for the take (the median over tracked frames). On GNM's sample clip the solve costs 1.2 ms per
+frame; GMR itself took 6.1 s per frame on 2 CPU cores, so capture is offline.
 
 ### GNM expressions
 

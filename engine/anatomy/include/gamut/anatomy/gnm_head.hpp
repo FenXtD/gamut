@@ -133,6 +133,7 @@ struct FacsFromPcaOptions {
     float min_weight{0.0f};
     float max_weight{1.0f};
     int iterations{64};
+    std::span<const float> warm_start{}; // optional starting weights (e.g. the previous frame's)
 };
 struct FacsFromPca {
     std::vector<float> weights;
@@ -141,6 +142,28 @@ struct FacsFromPca {
 [[nodiscard]] FacsFromPca facs_from_pca(std::span<const float> pca, const FacsFromPcaOptions& options = {});
 // GNM's OpenXRToPCAConverter: (P'P + 1e-4 I)^-1 P' O facs.
 [[nodiscard]] std::vector<float> pca_from_facs(std::span<const float> facs);
+
+// ---- FACS -> ARKit (ADR-2632) ---------------------------------------------------------------
+
+// ARKit weights (anatomy::expression_names() order, each in [0, 1]) whose combined FACS recipe
+// (mimic::arkit_recipe, as the engine's face layers and arkit_expressions() use) best matches the
+// FACS pose `facs` over GNM's expression mask: min |O (R a - facs)|^2, R the 68 x 52 recipe
+// matrix, by projected Gauss-Seidel on R'GR. The eight eyeLook channels rotate the eyeballs
+// rather than the skin, so they are not solved here: they stay at `eye_look` (set them from the
+// eye joints with eye_look_from_rotations) and only their skin recipe enters the fit, so gaze is
+// never applied twice. `residual_m` is the RMS skin distance over the masked vertices.
+struct ArkitFromFacs {
+    std::vector<float> weights;
+    double residual_m{0};
+};
+[[nodiscard]] ArkitFromFacs arkit_from_facs(std::span<const float> facs, std::span<const float> eye_look = {},
+                                            int iterations = 64, std::span<const float> warm_start = {});
+// The eight ARKit eyeLook weights ("eyeLookDownLeft", "eyeLookInLeft", "eyeLookOutLeft",
+// "eyeLookUpLeft", then the Right four; expression_names() order within each eye) for eye-joint
+// turns `left` and `right` (axis-angle, the same convention as Params::rotation[2], [3]) relative
+// to the head: the gaze direction's pitch and yaw divided by the angles arkit_expressions() turns
+// the eyeballs by (22 deg up, 25 deg down, 28 deg in and out), clamped to [0, 1].
+[[nodiscard]] std::array<float, 8> eye_look_from_rotations(math::Vec3 left, math::Vec3 right);
 
 // ---- Semantic sampler (ADR-2630) ------------------------------------------------------------
 // GNM's conditional-VAE decoders (gnm.shape.semantic_sampler), run in C++. Latents are 64

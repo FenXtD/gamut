@@ -405,7 +405,7 @@ bool apply_gnm_identity(const GnmTransfer& T, std::span<const float> coeffs, std
     bool any = false;
     for (std::size_t i = 0; i < id.size() && i < coeffs.size(); ++i) {
         const float v = coeffs[i];
-        id[i] = std::isfinite(v) ? std::clamp(v, -5.0f, 5.0f) : 0.0f;
+        id[i] = std::isfinite(v) ? std::clamp(v, -mimic::kGnmLimit, mimic::kGnmLimit) : 0.0f;
         any |= id[i] != 0.0f;
     }
     if (!any) return false;

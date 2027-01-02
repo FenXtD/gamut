@@ -140,10 +140,12 @@ TEST_CASE("MIMIC GNM: .gbody text round-trips GNM values and design tools carry 
     const mimic::TextResult r = mimic::parse_text(text);
     CHECK(r.warnings.empty());
     CHECK(r.design.raw.gnm == d.raw.gnm);
-    // Out-of-range values clamp with a warning; unknown names warn.
-    const mimic::TextResult bad = mimic::parse_text("model mimic\ngnm.head_000 9\ngnm.nope 1\n");
+    // Out-of-range values clamp to mimic::kGnmLimit with a warning; unknown names warn. Values the
+    // semantic sampler produces (up to about 8.3 on head components, ADR-2630) load unchanged.
+    const mimic::TextResult bad = mimic::parse_text("model mimic\ngnm.head_000 25\ngnm.head_144 8.3\ngnm.nope 1\n");
     CHECK(bad.warnings.size() == 2);
-    CHECK(bad.design.raw.gnm[std::size_t(gnm_index("head_000"))] == doctest::Approx(5.0f));
+    CHECK(bad.design.raw.gnm[std::size_t(gnm_index("head_000"))] == doctest::Approx(mimic::kGnmLimit));
+    CHECK(bad.design.raw.gnm[std::size_t(gnm_index("head_144"))] == doctest::Approx(8.3f));
     // The head feature mixes and exaggerates them; random() leaves them at 0.
     mimic::Design z;
     const mimic::Design half = mimic::mix(z, d, 0.5f, mimic::feature_bit(mimic::Feature::Head));

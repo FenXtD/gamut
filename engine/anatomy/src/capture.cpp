@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // MIMIC Capture (ADR-0623): BVH and ARKit face tracks onto an anatomy::Body. See capture.hpp.
 #include "gamut/anatomy/capture.hpp"
+#include "gamut/anatomy/gnm_capture.hpp"
 
 #include <algorithm>
 #include <array>
@@ -305,6 +306,18 @@ void evaluate_bvh(const Bvh& bvh, std::uint32_t frame, std::vector<Quat>& rotati
 // ---------------------------------------------------------------------------------------------
 FaceResult parse_face(std::string_view text) {
     FaceResult out;
+    // A GNM capture track (ADR-2632): solved to ARKit channels with the default options.
+    if (const std::size_t open = text.find_first_not_of(" \t\r\n");
+        open != std::string_view::npos && text[open] == '{' &&
+        text.substr(0, text.find('\n')).find(gnm::kCaptureFormat) != std::string_view::npos) {
+        const gnm::CaptureParse cp = gnm::parse_capture_track(text);
+        if (!cp.track) {
+            out.error = cp.error;
+            return out;
+        }
+        out.track = gnm::face_track(gnm::solve_capture(*cp.track));
+        return out;
+    }
     const auto names = expression_names();
     const std::size_t E = names.size();
     // Split into lines; drop '#' comments (rgbmocap_face_v1) and blank lines.

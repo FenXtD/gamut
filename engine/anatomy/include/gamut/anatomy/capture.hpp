@@ -89,7 +89,7 @@ struct FaceTrack {
     std::vector<float> times;   // seconds from the first row, ascending
     std::vector<float> weights; // times.size() * expression_names().size(); missing samples hold
     std::vector<bool> present;  // per expression_names() entry: the file had this column
-    std::string format;         // "live_link_csv", "rgbmocap_face_v1", "csv"
+    std::string format;         // "live_link_csv", "rgbmocap_face_v1", "csv", "gnm_capture"
     std::uint32_t matched{0};   // columns mapped to ARKit names
 };
 
@@ -97,7 +97,9 @@ struct FaceResult {
     std::optional<FaceTrack> track;
     std::string error;
 };
-// Detects the format from the header. Names match expression_names() case-insensitively
+// Detects the format from the header: Live Link Face CSV, RGB MoCap face TXT, a plain CSV of
+// ARKit columns, or a GNM capture track (gnm_capture.hpp, solved with its default options).
+// Names match expression_names() case-insensitively
 // (Live Link writes "EyeBlinkLeft"). Empty cells take the previous row's value (the first
 // tracked value before any).
 [[nodiscard]] FaceResult parse_face(std::string_view text);

@@ -94,7 +94,7 @@ std::vector<Channel> channels(Design& d) {
         for (float& c : p.sculpt_side[i]) add(c, Feature::Asymmetry, -kSculptLimitMm, kSculptLimitMm, 0.0f, 0.0f, 1.0f);
     }
     // GNM head identity (ADR-1361): head shape; random() leaves it at 0, so older seeds are unchanged.
-    for (std::size_t i = 0; i < kGnmIdentityCount; ++i) add(p.gnm[i], Feature::Head, -5.0f, 5.0f, 0.0f, 0.0f, 0.8f);
+    for (std::size_t i = 0; i < kGnmIdentityCount; ++i) add(p.gnm[i], Feature::Head, -kGnmLimit, kGnmLimit, 0.0f, 0.0f, 0.8f);
     static constexpr float kBrowSpread[] = {0.2f, 0.12f, 0.35f, 0.1f, 0.0f, 0.0f};
     std::size_t bi = 0;
     for (const BrowControlInfo& bc : brow_controls()) {

@@ -1073,6 +1073,8 @@ FacsFromPca facs_from_pca(std::span<const float> pca, const FacsFromPcaOptions& 
         h[j] = s;
     }
     const double lo = std::min(o.min_weight, o.max_weight), hi = std::max(o.min_weight, o.max_weight);
+    for (std::size_t j = 0; j < ne && j < o.warm_start.size(); ++j)
+        if (std::isfinite(o.warm_start[j])) w[j] = std::clamp(double(o.warm_start[j]), lo, hi);
     // Projected Gauss-Seidel on min |O w - P p|^2 subject to lo <= w <= hi. The Gram matrix is
     // symmetric positive definite, so each sweep does not increase the objective.
     for (int it = 0; it < std::max(1, o.iterations); ++it) {
@@ -1331,6 +1333,132 @@ AnatomyReport check_anatomy(std::span<const Vec3> V, std::span<const float> iden
         if (best < 0.004f && V[bt].z > V[v].z + 5e-4f) ++r.lip_through_teeth;
     }
     return r;
+}
+
+
+// ---- FACS -> ARKit (ADR-2632) ---------------------------------------------------------------
+
+namespace {
+
+struct ArkitSystem {
+    std::size_t na{0};
+    std::vector<double> r;   // [ne][na] recipe matrix
+    std::vector<double> h;   // [na][na] R'GR
+    std::vector<double> c;   // [na][ne] R'G
+    std::vector<bool> look;  // eyeLook channel
+};
+
+const ArkitSystem& arkit_system() {
+    static const ArkitSystem sys = [] {
+        const Asset& A = asset();
+        const auto names = anatomy::expression_names();
+        ArkitSystem S;
+        const std::size_t ne = kExpressionCount, na = names.size();
+        S.na = na;
+        S.r.assign(ne * na, 0.0);
+        S.look.assign(na, false);
+        for (std::size_t a = 0; a < na; ++a) {
+            const std::vector<float> w = recipe_weights(names[a]);
+            for (std::size_t e = 0; e < ne; ++e) S.r[e * na + a] = w[e];
+            S.look[a] = names[a].starts_with("eyeLook");
+        }
+        S.c.assign(na * ne, 0.0);
+        for (std::size_t a = 0; a < na; ++a)
+            for (std::size_t e = 0; e < ne; ++e) {
+                double v = 0;
+                for (std::size_t k = 0; k < ne; ++k) v += S.r[k * na + a] * double(A.gram[k * ne + e]);
+                S.c[a * ne + e] = v;
+            }
+        S.h.assign(na * na, 0.0);
+        for (std::size_t a = 0; a < na; ++a)
+            for (std::size_t b = 0; b < na; ++b) {
+                double v = 0;
+                for (std::size_t e = 0; e < ne; ++e) v += S.c[a * ne + e] * S.r[e * na + b];
+                S.h[a * na + b] = v;
+            }
+        return S;
+    }();
+    return sys;
+}
+
+} // namespace
+
+ArkitFromFacs arkit_from_facs(std::span<const float> facs, std::span<const float> eye_look, int iterations,
+                              std::span<const float> warm_start) {
+    const Asset& A = asset();
+    const ArkitSystem& S = arkit_system();
+    const std::size_t ne = kExpressionCount, na = S.na;
+    ArkitFromFacs out;
+    out.weights.assign(na, 0.0f);
+    std::vector<double> f(ne, 0.0), a(na, 0.0), g(na, 0.0);
+    for (std::size_t e = 0; e < ne && e < facs.size(); ++e) f[e] = std::isfinite(facs[e]) ? double(facs[e]) : 0.0;
+    for (std::size_t j = 0; j < na; ++j) {
+        double v = 0;
+        for (std::size_t e = 0; e < ne; ++e) v += S.c[j * ne + e] * f[e];
+        g[j] = v;
+    }
+    // eyeLook channels are fixed inputs (set from the eye joints); the rest are solved.
+    std::size_t li = 0;
+    for (std::size_t j = 0; j < na; ++j) {
+        if (S.look[j]) {
+            const float v = li < eye_look.size() ? eye_look[li] : 0.0f;
+            a[j] = std::isfinite(v) ? std::clamp(double(v), 0.0, 1.0) : 0.0;
+            ++li;
+        } else if (j < warm_start.size() && std::isfinite(warm_start[j])) {
+            a[j] = std::clamp(double(warm_start[j]), 0.0, 1.0);
+        }
+    }
+    for (int it = 0; it < std::max(1, iterations); ++it) {
+        double change = 0;
+        for (std::size_t j = 0; j < na; ++j) {
+            if (S.look[j]) continue;
+            const double hjj = S.h[j * na + j];
+            if (hjj <= 1e-18) continue; // a channel whose recipe moves no masked vertex
+            double r = g[j];
+            for (std::size_t k = 0; k < na; ++k)
+                if (k != j) r -= S.h[j * na + k] * a[k];
+            const double nv = std::clamp(r / hjj, 0.0, 1.0);
+            change = std::max(change, std::abs(nv - a[j]));
+            a[j] = nv;
+        }
+        if (change < 1e-6) break;
+    }
+    // |O(Ra - f)|^2 = a'Ha - 2 a'g + f'Gf.
+    double aha = 0, ag = 0, fgf = 0;
+    for (std::size_t j = 0; j < na; ++j) {
+        ag += a[j] * g[j];
+        if (a[j] == 0.0) continue;
+        for (std::size_t k = 0; k < na; ++k) aha += a[j] * S.h[j * na + k] * a[k];
+    }
+    for (std::size_t j = 0; j < ne; ++j) {
+        if (f[j] == 0.0) continue;
+        for (std::size_t k = 0; k < ne; ++k) fgf += f[j] * double(A.gram[j * ne + k]) * f[k];
+    }
+    const double sq = std::max(0.0, aha - 2.0 * ag + fgf);
+    out.residual_m = A.mask_vertices ? std::sqrt(sq / double(A.mask_vertices)) : 0.0;
+    for (std::size_t j = 0; j < na; ++j) out.weights[j] = float(a[j]);
+    return out;
+}
+
+std::array<float, 8> eye_look_from_rotations(Vec3 left, Vec3 right) {
+    constexpr double deg = 3.14159265358979323846 / 180.0;
+    std::array<float, 8> out{};
+    const Vec3 turns[2] = {left, right};
+    for (int side = 0; side < 2; ++side) {
+        const Vec3 r = turns[side];
+        const float angle = math::length(r);
+        // Gaze = the eye's forward (+Z) axis after the turn.
+        const Vec3 fwd = angle > 1e-9f ? rotate_axis(Vec3{0, 0, 1}, r * (1.0f / angle), angle) : Vec3{0, 0, 1};
+        const double up = std::asin(std::clamp(double(fwd.y), -1.0, 1.0));
+        const double yaw = std::atan2(double(fwd.x), double(fwd.z)); // + toward the subject's left (+X)
+        const double out_yaw = side == 0 ? yaw : -yaw;                // away from the nose
+        float* o = out.data() + side * 4; // Down, In, Out, Up
+        o[0] = float(std::clamp(-up / (25 * deg), 0.0, 1.0));
+        o[1] = float(std::clamp(-out_yaw / (28 * deg), 0.0, 1.0));
+        o[2] = float(std::clamp(out_yaw / (28 * deg), 0.0, 1.0));
+        o[3] = float(std::clamp(up / (22 * deg), 0.0, 1.0));
+    }
+    return out;
 }
 
 } // namespace gamut::anatomy::gnm
