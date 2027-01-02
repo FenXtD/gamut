@@ -55,7 +55,8 @@ const anatomy::Body& bald_head() {
 
 struct Grown {
     MimicGroom groom;
-    StrandBuffer sb;
+    StrandBuffer sb;                // the first (long hair) layer
+    std::vector<StrandBuffer> more; // the rest (clipped sides, ADR-2668)
 };
 
 Grown grow(const Hairstyle& hs, float strands_per_cm2 = 40.0f) {
@@ -66,6 +67,10 @@ Grown grow(const Hairstyle& hs, float strands_per_cm2 = 40.0f) {
     Grown out{std::move(g).value(), {}};
     const Layer& l = out.groom.groom.layers[0];
     deform_strands(l, guide_points(l), {}, out.sb);
+    for (std::size_t k = 1; k < out.groom.groom.layers.size(); ++k) {
+        const Layer& lk = out.groom.groom.layers[k];
+        deform_strands(lk, guide_points(lk), {}, out.more.emplace_back());
+    }
     return out;
 }
 
@@ -89,9 +94,14 @@ TEST_CASE("ADR-2663: every hairstyle preset grows a groom of guides and strands 
         MESSAGE(name << ": " << l.guides.size() << " guides, " << g.sb.strands << " strands, reach " << guide_out << " / " << strand_out << " m");
         // Strands stay near the guides they follow: frizz and curls must not blow the style out.
         CHECK_MESSAGE(strand_out < guide_out + 0.03f, name);
-        CHECK(l.guides.size() > 500);
-        CHECK(g.sb.strands > 1000);
+        std::size_t guides = 0, strands = g.sb.strands;
+        for (const Layer& lk : g.groom.groom.layers) guides += lk.guides.size();
+        for (const StrandBuffer& b : g.more) strands += b.strands;
+        CHECK(guides > 500);
+        CHECK(strands > 1000);
         for (const Vec4& p : g.sb.points) REQUIRE((std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z)));
+        for (const StrandBuffer& b : g.more)
+            for (const Vec4& p : b.points) REQUIRE((std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z)));
     }
     CHECK_FALSE(hairstyle_preset("not_a_style").ok());
 }
@@ -154,6 +164,28 @@ TEST_CASE("ADR-2667: the graded hairline grows short, fine baby hairs instead of
     CHECK(off == 0);
     CHECK(on > total2 / 400);
     CHECK(on < total2 / 5);
+}
+
+TEST_CASE("ADR-2668: a mohawk is a fan crest over unclumped clipped sides") {
+    const Grown g = grow(hairstyle_preset("mohawk").value(), 8.0f);
+    REQUIRE(g.groom.groom.layers.size() == 2);
+    const Layer& crest = g.groom.groom.layers[0];
+    const Layer& sides = g.groom.groom.layers[1];
+    CHECK(sides.name == "scalp_clipped");
+    CHECK(sides.style.clump == 0.0f);
+    for (const Guide& gd : sides.guides) REQUIRE(math::length(gd.points.back() - gd.root) < 0.006f);
+    // The crest fans along the midplane: its tips spread from in front of the crown to behind it,
+    // and stay near the midplane.
+    float zmin = 1e9f, zmax = -1e9f, xmax = 0;
+    for (const Guide& gd : crest.guides) {
+        const Vec3 t = gd.points.back();
+        zmin = std::min(zmin, t.z), zmax = std::max(zmax, t.z), xmax = std::max(xmax, std::abs(t.x));
+    }
+    MESSAGE("crest tips z " << zmin << " .. " << zmax << ", |x| up to " << xmax << "; " << crest.guides.size() << " crest and " << sides.guides.size() << " side guides");
+    CHECK(zmax - zmin > 0.15f);
+    CHECK(xmax < 0.05f);
+    // A style without clipped hair stays one layer.
+    CHECK(grow(hairstyle_preset("bob").value(), 4.0f).groom.groom.layers.size() == 1);
 }
 
 TEST_CASE("ADR-2663: a centre parting keeps its two sides in separate interpolation groups") {
@@ -237,6 +269,7 @@ TEST_CASE("ADR-2663: hairstyle gallery (look development renders)") {
                 for (std::uint32_t p = keep; p < g.sb.points_per_strand; ++p) g.sb.points[std::size_t(s2) * g.sb.points_per_strand + p].w = 0;
         }
         std::vector<StrandBuffer> layers{g.sb};
+        layers.insert(layers.end(), g.more.begin(), g.more.end());
         layers.insert(layers.end(), face.begin(), face.end());
         const std::string base = "test_output/hairstyle_" + nm;
         if (views.find('f') != std::string::npos) lookdev_view::lookdev(body, mask, layers, t + Vec3{0, 0.02f, 0.8f}, t, n, base + "_front.ppm");

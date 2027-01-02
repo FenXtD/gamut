@@ -9,6 +9,7 @@ Platform and hardware limits are in [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMIT
 
 ## [Unreleased]
 
+- Hair: the mohawk preset is a fan crest from forehead to crown that tapers toward the back, clipped hair grows as its own unclumped `scalp_clipped` layer (no more dotted stubble), and the undercut's top is swept back above its clipped sides (ADR-2668).
 - MIMIC: a `lid_crease` face shape (Eyelids) defines the upper-lid crease as a double lid or hoods it, in the mesh and the baked skin maps, so a crease reads at portrait distance (ADR-2666).
 - Hair: hairstyles have clean hairlines. Crown hair no longer falls forward across the temples, parted front hair sweeps back, and the graded hairline grows short, fine baby hairs (`Style::edge_length`, `Hairstyle::edge_length`) (ADR-2667).
 - Hair: hairstyles take their colour from melanin (`Hairstyle::eumelanin`, `pheomelanin`, `tip_lighten`; new `fibre::color_from_absorption`), so brown hair renders warm instead of ashy grey; the face shield keeps hairline strands off the cheeks and throat, and the hairstyle gallery grows on the default MIMIC design (ADR-2665).

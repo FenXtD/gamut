@@ -16,6 +16,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <span>
 #include <string>
 #include <string_view>
@@ -125,6 +126,8 @@ struct Tracer {
         // Layering: higher roots are cut shorter, so the layers step down over each other.
         L *= 1.0f - 0.55f * std::clamp(hs.layering, 0.0f, 1.0f) * smooth(-0.5f, 1.0f, q.y);
         L *= 1.0f - std::clamp(hs.length_variation, 0.0f, 0.9f) * rnd;
+        // A mohawk crest tapers toward the back of the head (ADR-2668).
+        if (hs.strip > 0) L *= 0.45f + 0.55f * smooth(-0.25f, 0.45f, q.y + 0.3f * q.z);
         return std::max(L, 0.002f);
     }
 
@@ -175,7 +178,16 @@ struct Tracer {
         const float lift = gathered ? 0.05f : std::clamp(hs.lift, 0.0f, 1.0f);
         const float stiff = std::clamp(hs.stiffness, 0.0f, 1.0f);
         Vec3 dir = unit(flow(root, n0, q0, group) * (1.0f - lift) + n0 * (lift + 0.05f), n0);
-        if (hs.strip > 0 && group != kShort) dir = unit(n0 * 2.0f + f.up + flow(root, n0, q0, group) * 0.3f, n0); // mohawk: stands up
+        // Mohawk: the strip stands out radially in the head's midplane, a fan crest from the
+        // forehead to the nape rather than one spike (ADR-2668).
+        const bool crest = hs.strip > 0 && group != kShort;
+        Vec3 crest_dir{};
+        if (crest) {
+            Vec3 rad = unit(root - f.c, f.up);
+            rad = rad - f.left * math::dot(rad, f.left);
+            crest_dir = unit(rad * 2.0f + f.up * 0.35f, f.up);
+            dir = crest_dir;
+        }
         Vec3 p = root;
         float s = 0;
         // Shell height: hair lies over the hair beneath it, more the further it has come.
@@ -206,6 +218,8 @@ struct Tracer {
                 }
                 want = unit(tangent(to, n) * 2.0f + to * (1.0f / std::max(math::length(to), 1e-4f)) * 0.4f, to);
                 k_flow = 4.0f, k_grav = 0.0f; // pulled taut toward the band
+            } else if (crest) {
+                want = crest_dir;
             } else {
                 want = flow(p, n, q0, group);
             }
@@ -406,8 +420,11 @@ Hairstyle preset(std::string_view n) {
         h.length = 0.03f, h.side_length = 0.01f, h.nape_length = 0.008f, h.fringe_length = 0.035f, h.sweep_back = 0.3f,
         h.lift = 0.45f, h.stiffness = 0.75f, h.volume = 0.5f, h.clump = 0.35f;
     } else if (n == "undercut") {
-        h.length = 0.15f, h.fringe_length = 0.16f, h.undercut = -0.1f, h.undercut_length = 0.004f, h.sweep_back = 0.85f,
-        h.parting = Parting::Side, h.part_x = 0.5f, h.part_depth = 0.55f, h.volume = 0.6f, h.lift = 0.35f, h.stiffness = 0.5f;
+        // The top is cut short enough and swept back firmly enough to stay above the clipped
+        // sides, as a barber leaves it (ADR-2668).
+        h.length = 0.09f, h.fringe_length = 0.11f, h.side_length = 0.05f, h.undercut = 0.05f, h.undercut_length = 0.004f,
+        h.sweep_back = 1.0f, h.parting = Parting::Side, h.part_x = 0.5f, h.part_depth = 0.55f, h.volume = 0.5f, h.lift = 0.25f,
+        h.stiffness = 0.5f, h.clump = 0.45f, h.frizz = 0.01f;
     } else if (n == "slick_back") {
         h.length = 0.14f, h.side_length = 0.07f, h.nape_length = 0.05f, h.sweep_back = 1.0f, h.volume = 0.35f, h.lift = 0.15f,
         h.stiffness = 0.4f, h.clump = 0.6f, h.sub_clump = 0.5f, h.frizz = 0.006f, h.tuck = 0.8f;
@@ -580,7 +597,7 @@ Result<MimicGroom> grow_hairstyle(const anatomy::Body& body, const Hairstyle& hs
                 if (hs.fringe_length >= 0) L = hs.fringe_length * (0.8f + 0.4f * hash01(id, 19));
             }
         }
-        const bool clipped = (hs.undercut > -8.0f && q.y < hs.undercut) || (hs.strip > 0 && std::abs(q.x) > hs.strip);
+        const bool clipped = (hs.undercut > -8.0f && q.y < hs.undercut) || (hs.strip > 0 && (std::abs(q.x) > hs.strip || q.y < -0.25f));
         if (clipped) L = hs.undercut_length * (0.8f + 0.4f * hash01(id, 23)), group = kShort, tie = -1;
         const Vec3 n0 = scalp.normals[i];
         Traced t = tr.trace(root, n0, id, group, tie, clipped ? L : L / std::min(curl_index, kMaxLockShrink));
@@ -674,17 +691,62 @@ Result<MimicGroom> grow_hairstyle(const anatomy::Body& body, const Hairstyle& hs
         }
     }
     Surface& grow_on = ms.sel.surface;
-    grow_on.mask = ms.mask;
-    CurveSet curves{points, first, normals, {}};
-    curves.ties = ties;
-    curves.groups = groups;
-    auto layer = layer_from_curves(grow_on, curves, st, o.strands.seed, "scalp");
-    grow_on.mask.clear();
-    if (!layer) return layer.error();
-    layer.value().region = Region::Scalp;
     MimicGroom out;
     out.groom.name = hs.name;
-    out.groom.layers.push_back(std::move(layer).value());
+    // Clipped hair (an undercut's or a mohawk's sides) grows as its own layer when the style also
+    // has long hair, as engines split a groom into groups with their own settings: the long hair's
+    // clumping would draw the stubble into a dot at every guide (ADR-2668). Each layer's mask is the
+    // scalp where its own guides are the nearest.
+    const std::size_t n_short = static_cast<std::size_t>(std::count(groups.begin(), groups.end(), std::uint32_t{kShort}));
+    const bool split = n_short > 0 && n_short < groups.size();
+    const auto grow_layer = [&](bool clipped_part, std::span<const float> mask, float share) -> Result<void> {
+        std::vector<Vec3> pts, nrm;
+        std::vector<std::uint32_t> fst{0}, grp;
+        std::vector<float> tie;
+        for (std::size_t c = 0; c + 1 < first.size(); ++c) {
+            if (split && (groups[c] == kShort) != clipped_part) continue;
+            pts.insert(pts.end(), points.begin() + first[c], points.begin() + first[c + 1]);
+            fst.push_back(static_cast<std::uint32_t>(pts.size()));
+            nrm.push_back(normals[c]), grp.push_back(groups[c]), tie.push_back(ties[c]);
+        }
+        Style ls = st;
+        ls.max_strands = std::max(1u, static_cast<std::uint32_t>(float(st.max_strands) * share));
+        if (clipped_part) {
+            ls.clump = 0, ls.sub_clump = 0, ls.frizz = std::min(st.frizz, 0.01f), ls.edge_length = 0;
+            ls.curl_radius = 0, ls.curl_frequency = 0, ls.curl_coherence = 0;
+            ls.segments = std::min(ls.segments, 4u);
+        }
+        grow_on.mask.assign(mask.begin(), mask.end());
+        CurveSet curves{pts, fst, nrm, {}};
+        curves.ties = tie;
+        curves.groups = grp;
+        auto layer = layer_from_curves(grow_on, curves, ls, o.strands.seed + (clipped_part ? 7u : 0u), clipped_part ? "scalp_clipped" : "scalp");
+        grow_on.mask.clear();
+        if (!layer) return layer.error();
+        layer.value().region = Region::Scalp;
+        out.groom.layers.push_back(std::move(layer).value());
+        return {};
+    };
+    if (!split) {
+        if (auto r = grow_layer(false, ms.mask, 1.0f); !r) return r.error();
+    } else {
+        std::vector<float> long_mask = ms.mask, short_mask = ms.mask;
+        double long_w = 0, short_w = 0;
+        for (std::size_t v = 0; v < grow_on.positions.size() && v < ms.mask.size(); ++v) {
+            if (ms.mask[v] <= 0) continue;
+            float best = std::numeric_limits<float>::max();
+            bool is_short = false;
+            for (std::size_t c = 0; c + 1 < first.size(); ++c) {
+                const Vec3 d = points[first[c]] - grow_on.positions[v];
+                if (const float d2 = math::dot(d, d); d2 < best) best = d2, is_short = groups[c] == kShort;
+            }
+            (is_short ? long_mask : short_mask)[v] = 0;
+            (is_short ? short_w : long_w) += ms.mask[v];
+        }
+        const double total = std::max(long_w + short_w, 1e-6);
+        if (auto r = grow_layer(false, long_mask, float(long_w / total)); !r) return r.error();
+        if (auto r = grow_layer(true, short_mask, float(short_w / total)); !r) return r.error();
+    }
     out.scalp = std::move(ms.sel);
     out.locks = groups.size();
     out.scalp_area_cm2 = static_cast<float>(cm2);

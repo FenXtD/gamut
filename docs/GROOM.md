@@ -344,3 +344,6 @@ Dated comparisons against the MIMIC reference sheet (`tools/anatomy/benchmark/re
   All 24 presets after:
   ![the 24 hairstyle presets, clean hairlines](images/hair/2027-01-02_hairstyle_gallery_hairline.jpg)
   The hair now reads as a dense mass framing the face, and the curly forehead squiggles are gone. Still wrong: the mohawk is one spike rather than a fan, coily hair is a cap, the undercut's top hangs over its sides, the pigtails are frizzy, and the high ponytail's tail is hidden behind the head from the front.
+- 2027-01-02, ADR-2668: the mohawk is a fan crest that tapers toward the back, its clipped sides are a smooth buzz in their own unclumped layer instead of dark dots, and the undercut's top is swept back above its sides:
+  ![mohawk and undercut before and after](images/hair/2027-01-02_mohawk_undercut_before_after.jpg)
+  Still wrong: the clip line is stepped at the scalp mesh's vertices, the crest is straight bristles with no spikes or gel pieces, and the undercut's top is flat.
